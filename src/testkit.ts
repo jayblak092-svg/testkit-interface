@@ -1513,3 +1513,16 @@ export function lookupCoverageTroubleshooting(symptom: string): CoverageTroubles
     entry.symptoms.some((text) => query.includes(text)),
   );
 }
+
+// Issue #457: one Limits command per unique function name. Pure; never executes.
+export function parseFunctionNames(input: string | readonly string[]): string[] {
+  const raw = typeof input === "string" ? input.split(/[\s,]+/) : input;
+  return [...new Set(raw.map((name) => name.trim()).filter(Boolean))];
+}
+
+export function buildLimitsCommandsForFunctions(
+  options: CommandOptions,
+  functions: string | readonly string[],
+): string[] {
+  return parseFunctionNames(functions).map((fn) => buildCommand({ ...options, command: "limits", fn }));
+}
