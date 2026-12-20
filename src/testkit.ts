@@ -1513,3 +1513,10 @@ export function lookupCoverageTroubleshooting(symptom: string): CoverageTroubles
     entry.symptoms.some((text) => query.includes(text)),
   );
 }
+
+/** Generates a GitHub Actions YAML run step for the audit command (#470). */
+export function buildAuditCiStep(path: string, strict = false): string {
+  const dir = path.trim().replace(/(?<=.)\/+$/, "") || "./src";
+  const command = ["soroban-testkit audit", quoteShellArg(dir.startsWith("-") ? `./${dir}` : dir), ...(strict ? ["--strict"] : [])].join(" ");
+  return `- name: Audit contract${strict ? " (strict)" : ""}\n  run: ${JSON.stringify(command)}`;
+}
