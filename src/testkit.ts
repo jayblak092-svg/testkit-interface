@@ -1513,3 +1513,13 @@ export function lookupCoverageTroubleshooting(symptom: string): CoverageTroubles
     entry.symptoms.some((text) => query.includes(text)),
   );
 }
+
+/** Joins a workspace, package and src directory without duplicate separators (#472). */
+export function buildAuditPath(workspace: string, pkg: string, srcDir = "src"): string {
+  const clean = (s: string) => s.trim().replace(/\\/g, "/");
+  const head = clean(workspace);
+  const rest = [pkg, srcDir].map(clean).flatMap((s) => s.split("/")).filter((s) => s && s !== ".");
+  const prefix = head.startsWith("/") ? "/" : head.startsWith("./") || !head || head === "." ? "./" : "";
+  const headParts = head.split("/").filter((s) => s && s !== ".");
+  return prefix + [...headParts, ...rest].join("/");
+}
