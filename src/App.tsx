@@ -49,6 +49,7 @@ import {
   buildCoverageHandoffNote,
   deriveLimitsWasmPath,
   parseContractSpecFunctions,
+  buildAuditPrChecklistMarkdown,
 } from "./testkit";
 import { copyToClipboard } from "./clipboard";
 import { CORE_REPO_URL, INSTALL_GUIDE_URL, INTERFACE_REPO_URL } from "./links";
@@ -1607,6 +1608,16 @@ export default function App() {
     [limitsFailureExplanations, limitsFailureStageId]
   );
 
+  // Issue #469: Audit pull request checklist Markdown export
+  const auditPrChecklistMarkdown = useMemo(
+    () => buildAuditPrChecklistMarkdown(options, repoRoot),
+    [options, repoRoot]
+  );
+  const auditPrChecklistRef = useRef(auditPrChecklistMarkdown);
+  useEffect(() => {
+    auditPrChecklistRef.current = auditPrChecklistMarkdown;
+  }, [auditPrChecklistMarkdown]);
+
   // #329 — Expected behavior: coverage's preflight checklist starts unchecked,
   // which is not a valid state for generating a command. Keep the live preview
   // available, but flag the invalid default beside the output until every item
@@ -1927,6 +1938,40 @@ export default function App() {
         showFailure();
       }
     }
+  };
+
+  const downloadTextFile = (content: string, mimeType: string, filename: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+  };
+
+  const copyAuditPrChecklist = async () => {
+    const requested = auditPrChecklistMarkdown;
+    try {
+      await copyToClipboard(requested);
+      if (auditPrChecklistRef.current !== requested) return;
+      showFeedback("Audit pull request checklist copied to clipboard");
+    } catch {
+      if (auditPrChecklistRef.current === requested) {
+        showFailure();
+      }
+    }
+  };
+
+  const downloadAuditPrChecklist = () => {
+    downloadTextFile(
+      auditPrChecklistMarkdown,
+      "text/markdown;charset=utf-8",
+      "soroban-testkit-audit-pr-checklist.md",
+    );
+    announce("Audit pull request checklist downloaded as Markdown", SHORT_FEEDBACK_MS);
   };
 
   const downloadLimitsWorksheetCsv = () => {
@@ -3625,6 +3670,7 @@ export default function App() {
                 <button type="button" className="button secondary" disabled={!newPresetName.trim()} onClick={saveCurrentAsPreset}>
                   Save preset
                 </button>
+              </div>
               <div className="preset-panel-actions">
                 <button type="button" className="button secondary" ref={importTriggerRef} onClick={openImportDialog}>Import bundle</button>
                 <button type="button" className="button secondary" onClick={exportSelectedPresets}>Export selected</button>
@@ -4278,21 +4324,21 @@ export default function App() {
           )}
           {command === "audit" && (
             <>
-            <label className="check">
-              <span className="check-content">
-                {/* #100 — inline help text for strict checkbox */}
-                <input type="checkbox" checked={strict} onChange={(event) => { markDraftEdited(); setStrict(event.target.checked); }} aria-label="Fail on warnings (Audit strict mode)" aria-describedby="strict-help" />
-                <span>Fail on warnings</span>
-              </span>
-              {renderFlagExplanation(
-                "audit.strict",
-                <span className="badge badge-optional">Optional</span>,
-                "audit strict",
-              )}
-              <div id="strict-help" className="field-help">
-                When enabled, the audit command exits with a non-zero status if any warnings are found.
-              </div>
-            </label>
+              <label className="check">
+                <span className="check-content">
+                  {/* #100 — inline help text for strict checkbox */}
+                  <input type="checkbox" checked={strict} onChange={(event) => { markDraftEdited(); setStrict(event.target.checked); }} aria-label="Fail on warnings (Audit strict mode)" aria-describedby="strict-help" />
+                  <span>Fail on warnings</span>
+                </span>
+                {renderFlagExplanation(
+                  "audit.strict",
+                  <span className="badge badge-optional">Optional</span>,
+                  "audit strict",
+                )}
+                <div id="strict-help" className="field-help">
+                  When enabled, the audit command exits with a non-zero status if any warnings are found.
+                </div>
+              </label>
               <label>
                 <div className="field-header">
                   <span>Repository root</span>
@@ -4340,6 +4386,42 @@ export default function App() {
                   </div>
                 </div>
               </section>
+              <div className="limits-tools" aria-label="Audit export tools">
+                <section className="limits-tool-card" aria-labelledby="audit-pr-checklist-heading">
+                  <h3 id="audit-pr-checklist-heading">Audit pull request checklist</h3>
+                  <p>
+                    Export Markdown checkboxes for scope, command, findings, and follow-up using the active source
+                    directory and strictness mode.
+                  </p>
+                  <div className="limits-version-commands">
+                    <pre
+                      tabIndex={0}
+                      aria-label="Audit pull request checklist Markdown"
+                      data-testid="audit-pr-checklist-preview"
+                    >
+                      <code>{auditPrChecklistMarkdown}</code>
+                    </pre>
+                  </div>
+                  <div className="copy-options">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      aria-label="Copy Audit PR checklist"
+                      onClick={copyAuditPrChecklist}
+                    >
+                      Copy PR checklist
+                    </button>
+                    <button
+                      type="button"
+                      className="button secondary"
+                      aria-label="Download Audit PR checklist Markdown"
+                      onClick={downloadAuditPrChecklist}
+                    >
+                      Download PR checklist (.md)
+                    </button>
+                  </div>
+                </section>
+              </div>
             </>
           )}
 

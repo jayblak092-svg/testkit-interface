@@ -1959,3 +1959,56 @@ export function parseContractSpecFunctions(raw: string): ContractSpecImport {
   if (functions.length === 0 && errors.length === 0) errors.push("No callable functions found in the spec.");
   return { functions, errors };
 }
+
+// Issue #469: Audit pull request checklist Markdown export.
+export interface AuditExportContext {
+  scopePath: string;
+  mode: "strict" | "standard";
+  command: string;
+}
+
+const formatMarkdownInlineCode = (value: string): string => {
+  if (!value.includes("`")) return `\`${value}\``;
+  const longestRun = Math.max(...(value.match(/`+/g) ?? [""]).map((run) => run.length));
+  const fence = "`".repeat(longestRun + 1);
+  const pad = value.startsWith("`") || value.endsWith("`") ? " " : "";
+  return `${fence}${pad}${value}${pad}${fence}`;
+};
+
+/** Resolves the normalized scope path, strict/standard mode, and generated Audit command. */
+export function resolveAuditExportContext(
+  options: CommandOptions,
+  repoRoot?: string,
+): AuditExportContext {
+  const scopePath = hasPath(options.path)
+    ? toRepoRelativePath(options.path, repoRoot)
+    : fallbackValues.auditPath;
+  const mode = options.strict ? "strict" : "standard";
+  const command = buildCommand({ ...options, command: "audit", path: scopePath });
+  return { scopePath, mode, command };
+}
+
+/**
+ * Generates a Markdown pull request checklist with checkboxes for scope,
+ * command, findings, and follow-up based on the active Audit configuration (#469).
+ */
+export function buildAuditPrChecklistMarkdown(
+  options: CommandOptions,
+  repoRoot?: string,
+): string {
+  const { scopePath, mode, command } = resolveAuditExportContext(options, repoRoot);
+  const modeDetail =
+    mode === "strict"
+      ? "warnings fail the run with a non-zero exit status"
+      : "warnings are informational and exit with status 0";
+
+  return [
+    "## Audit pull request checklist",
+    "",
+    `- [ ] **Scope:** Confirmed audit source directory ${formatMarkdownInlineCode(scopePath)} (${mode} mode).`,
+    `- [ ] **Command:** Ran ${formatMarkdownInlineCode(command)} locally against the target revision.`,
+    `- [ ] **Findings:** Reviewed reported authentication, arithmetic, and TTL warnings (${modeDetail}).`,
+    "- [ ] **Follow-up:** Recorded owners, fixes, and regression tests for any open findings.",
+    "",
+  ].join("\n");
+}
