@@ -1433,6 +1433,28 @@ export function lookupCoverageTroubleshooting(symptom: string): CoverageTroubles
   );
 }
 
+// Issue #464: local build and artifact verification checklist for Limits. Pure; never executes.
+export interface LimitsBuildStep {
+  id: "enter-target" | "build" | "verify-artifact" | "run-limits";
+  label: string;
+  command: string;
+}
+
+export function buildLimitsChecklist(options: CommandOptions, targetDir = "."): LimitsBuildStep[] {
+  const dir = targetDir.trim() || ".";
+  const artifact = options.path || fallbackValues.limitsContract;
+  const q = (value: string) => quoteShellArg(protectOptionPrefix(value));
+  return [
+    { id: "enter-target", label: "Enter the selected target directory", command: `cd ${q(dir)}` },
+    { id: "build", label: "Build the contract locally", command: "stellar contract build" },
+    {
+      id: "verify-artifact",
+      label: "Verify the WASM artifact exists",
+      command: `test -f ${q(artifact)} && echo "artifact ok: "${q(artifact)}`,
+    },
+    { id: "run-limits", label: "Run Limits against the artifact", command: buildCommand({ ...options, command: "limits" }) },
+  ];
+}
 // Issue #461: debug and release Limits previews from one contract name. Pure; never executes.
 export type BuildProfile = "debug" | "release";
 export const BUILD_PROFILES: readonly BuildProfile[] = ["debug", "release"];
