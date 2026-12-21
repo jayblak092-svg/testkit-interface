@@ -34,9 +34,21 @@ import {
   installationStepId,
   INSTALL_PROGRESS_STORAGE_KEY,
   loadInstallationProgress,
+  buildLimitsWorksheetCsv,
+  buildLimitsWorksheetRows,
+  parseLimitsInputSizes,
+  suggestRampNamesFromRustSignature,
+  highlightRustSignatureParameter,
+  compareLimitsCommands,
+  explainLimitsFailureStages,
+  classifyLimitsFailure,
   auditSourceTreeExample,
   auditOutputTriageGuide,
   generateAuditRerunNote,
+  compareAuditModes,
+  buildCoverageHandoffNote,
+  deriveLimitsWasmPath,
+  parseContractSpecFunctions,
 } from "./testkit";
 import { copyToClipboard } from "./clipboard";
 import { CORE_REPO_URL, INSTALL_GUIDE_URL, INTERFACE_REPO_URL } from "./links";
@@ -51,11 +63,9 @@ const navSections = [
   { id: "limits-reference", label: "Limits reference" },
 ] as const;
 const navSectionIds = navSections.map((section) => section.id);
- fix/command-shell-mobile-tabs-copy-12-15
 const commandNames = ["coverage", "limits", "audit"] as const;
 
 const COPY_COMMENTS_PREFERENCE_KEY = "testkit.copy-with-comments";
- main
 
 // Which CLI workflows are most useful for each module (#130). Keyed by module
 // name so adding a module without a mapping fails type-checking.
@@ -197,6 +207,15 @@ const eventsFailureModes = [
       "The contract invocation panicked before publishing, or EventLog::capture was called on a different TestEnv instance than the contract client.",
   },
 ] as const;
+
+const eventIsolationExample = `let first = EventLog::capture(&env, || {
+    first_client.deposit(&sender, &250);
+});
+let second = EventLog::capture(&env, || {
+    second_client.deposit(&sender, &500);
+});
+first.for_contract(&first_id).assert_count(1);
+second.for_contract(&second_id).assert_count(1);`;
 
 const eventScenarioExamples = [
   {
@@ -1059,7 +1078,6 @@ export default function App() {
   const [newPresetName, setNewPresetName] = useState("");
   const [previewPreset, setPreviewPreset] = useState<SavedPreset | null>(null);
   const [presetSearchQuery, setPresetSearchQuery] = useState("");
-  const [savedPresets, setSavedPresets] = useState<SavedPreset[]>(() => configPresets.map((preset) => ({ ...preset, savedAt: new Date().toISOString() })));
   const savedPresetsRef = useRef(savedPresets);
   useEffect(() => {
     savedPresetsRef.current = savedPresets;
@@ -1090,7 +1108,6 @@ export default function App() {
   const moduleSearchRef = useRef<HTMLInputElement>(null);
   // #101 — focus the command section heading after a mode switch
   const commandHeadingRef = useRef<HTMLHeadingElement>(null);
- fix/command-shell-mobile-tabs-copy-12-15
   const commandKeyboardSelectionRef = useRef(false);
 
   // Stable focus targets when the history panel or its controls unmount (#343).
@@ -1103,7 +1120,7 @@ export default function App() {
 
   useEffect(() => {
     if (!focusedCommandView) return;
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         setFocusedCommandView(false);
         requestAnimationFrame(() => focusViewTriggerRef.current?.focus());
@@ -1148,6 +1165,16 @@ export default function App() {
   }, [auditGuideOpen]);
   const [checkedPrerequisites, setCheckedPrerequisites] = useState<Record<string, boolean>>({});
   const [installFaqOpen, setInstallFaqOpen] = useState(false);
+  const [hostPlatform, setHostPlatform] = useState<HostPlatform>("linux");
+  const installStepIds = useMemo(() => installationSteps.map((step) => installationStepId(step.title)), []);
+  const [installationProgress, setInstallationProgress] = useState<Record<string, boolean>>(() => {
+    try {
+      return loadInstallationProgress(window.localStorage.getItem(INSTALL_PROGRESS_STORAGE_KEY), installStepIds);
+    } catch {
+      return {};
+    }
+  });
+  const [compatibilityWorkflow, setCompatibilityWorkflow] = useState<CommandName | "all">("all");
   const [auditWarningsGuideOpen, setAuditWarningsGuideOpen] = useState(false);
   const [limitsInterpretationGuideOpen, setLimitsInterpretationGuideOpen] = useState(false);
   // Issue #85: Prerequisites checklist for limits workflow
@@ -1159,6 +1186,15 @@ export default function App() {
   // Issue #86: Advanced options for limits workflow
   const [limitsAdvancedOpen, setLimitsAdvancedOpen] = useState(false);
   const [, setLimitsAdvancedValues] = useState<Record<string, string>>({});
+  // Issues #462, #463, #465, #466 — Limits authoring aids
+  const [limitsWorksheetInputSizes, setLimitsWorksheetInputSizes] = useState("10, 50, 100, 500");
+  const [limitsSignatureInput, setLimitsSignatureInput] = useState("");
+  const [limitsComparisonPathA, setLimitsComparisonPathA] = useState("");
+  const [limitsComparisonPathB, setLimitsComparisonPathB] = useState("");
+  const [limitsFailureMessage, setLimitsFailureMessage] = useState("");
+  // Issues #458, #460 — Limits crate path derivation and spec import
+  const [limitsCrateName, setLimitsCrateName] = useState("");
+  const [limitsSpecJson, setLimitsSpecJson] = useState("");
   // Issue #81: Prerequisites checklist for coverage workflow
   const [coveragePrerequisitesOpen, setCoveragePrerequisitesOpen] = useState(false);
   const [checkedCoveragePrerequisites, setCheckedCoveragePrerequisites] = useState<Record<string, boolean>>({});
@@ -1337,7 +1373,6 @@ export default function App() {
     });
   };
 
-  const applyPreset = (preset: SavedPreset) => {
   const applyPreset = (preset: SavedPreset, { silent = false }: { silent?: boolean } = {}) => {
     const values = restorePreset(preset);
     if (values.command) setCommand(values.command);
@@ -1513,6 +1548,64 @@ export default function App() {
 
   const generated = useMemo(() => buildCommand(options), [options]);
   const generatedRef = useRef(generated);
+
+  const limitsWorksheetRows = useMemo(
+    () => buildLimitsWorksheetRows(options, limitsWorksheetInputSizes),
+    [options, limitsWorksheetInputSizes]
+  );
+  const parsedLimitsInputSizes = useMemo(
+    () => parseLimitsInputSizes(limitsWorksheetInputSizes),
+    [limitsWorksheetInputSizes]
+  );
+  const limitsSignatureSuggestions = useMemo(
+    () => suggestRampNamesFromRustSignature(limitsSignatureInput),
+    [limitsSignatureInput]
+  );
+  const limitsExampleSignature = "pub fn batch_payout(env: Env, recipients: Vec<Address>, amount: i128)";
+  const limitsExampleCommand = useMemo(
+    () => buildCommand({
+      ...options,
+      command: "limits",
+      path: "custom/out/payout.wasm",
+      fn: "batch_payout",
+      ramp: ramp || "recipients",
+    }),
+    [options, ramp]
+  );
+  const highlightedLimitsExampleSignature = useMemo(
+    () => highlightRustSignatureParameter(limitsExampleSignature, ramp || "recipients"),
+    [limitsExampleSignature, ramp]
+  );
+  const limitsComparisons = useMemo(
+    () => compareLimitsCommands(options, limitsComparisonPathA, limitsComparisonPathB),
+    [options, limitsComparisonPathA, limitsComparisonPathB]
+  );
+  // Issue #468: strict vs standard Audit commands for the same path
+  const auditModeComparison = useMemo(() => compareAuditModes(options), [options]);
+  // Issue #452: Coverage handoff note
+  const coverageHandoffNote = useMemo(
+    () => (options.command === "coverage" ? buildCoverageHandoffNote(options) : ""),
+    [options]
+  );
+  // Issue #458: preview release WASM path from a crate name
+  const limitsWasmPathPreview = useMemo(() => deriveLimitsWasmPath(limitsCrateName), [limitsCrateName]);
+  // Issue #460: callable names from a contract spec JSON
+  const limitsSpecImport = useMemo(
+    () => (limitsSpecJson.trim() ? parseContractSpecFunctions(limitsSpecJson) : null),
+    [limitsSpecJson]
+  );
+  const limitsFailureExplanations = useMemo(
+    () => explainLimitsFailureStages(options),
+    [options]
+  );
+  const limitsFailureStageId = useMemo(
+    () => classifyLimitsFailure(limitsFailureMessage),
+    [limitsFailureMessage]
+  );
+  const matchedLimitsFailure = useMemo(
+    () => limitsFailureExplanations.find((entry) => entry.id === limitsFailureStageId) ?? null,
+    [limitsFailureExplanations, limitsFailureStageId]
+  );
 
   // #329 — Expected behavior: coverage's preflight checklist starts unchecked,
   // which is not a valid state for generating a command. Keep the live preview
@@ -1834,6 +1927,33 @@ export default function App() {
         showFailure();
       }
     }
+  };
+
+  const downloadLimitsWorksheetCsv = () => {
+    const csv = buildLimitsWorksheetCsv(options, limitsWorksheetInputSizes);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "soroban-testkit-limits-worksheet.csv";
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    announce("Limits measurement worksheet CSV downloaded", SHORT_FEEDBACK_MS);
+  };
+
+  const downloadInstallationMarkdown = () => {
+    const blob = new Blob([installationInstructionsMarkdown(hostPlatform)], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `soroban-testkit-install-${hostPlatform}.md`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    announce("Installation instructions downloaded as Markdown", SHORT_FEEDBACK_MS);
   };
 
   // Issue #489: Keep module example copy feedback on the right card
@@ -2254,14 +2374,64 @@ export default function App() {
             contract tests deterministic and offline.
           </p>
         </header>
-        <ol className="install-steps">
-          {installationSteps.map((step, index) => (
+        <aside className="install-guide existing-rust-path" aria-labelledby="existing-rust-heading">
+          <h3 id="existing-rust-heading">Already use Rust?</h3>
+          <p>Skip the toolchain setup and install only the target and Testkit CLI.</p>
+          <ol className="install-steps compact-install-steps">
+            {existingRustInstallationSteps.map((step) => (
+              <li key={step.title} className="install-step">
+                <h4>{step.title}</h4>
+                <p>{step.description}</p>
+                <code>{step.command}</code>
+              </li>
+            ))}
+          </ol>
+        </aside>
+        <div className="install-platform-controls" aria-labelledby="install-platform-label">
+          <label id="install-platform-label" htmlFor="install-platform">Host platform</label>
+          <select
+            id="install-platform"
+            value={hostPlatform}
+            onChange={(event) => setHostPlatform(event.target.value as HostPlatform)}
+          >
+            <option value="linux">Linux</option>
+            <option value="macos">macOS</option>
+            <option value="windows">Windows</option>
+          </select>
+          <button type="button" className="button secondary" onClick={downloadInstallationMarkdown}>
+            Download Markdown instructions
+          </button>
+        </div>
+        <ol className="install-steps platform-install-steps" aria-label={`${hostPlatform} setup steps`}>
+          {installationStepsForPlatform(hostPlatform).map((step, index) => (
             <li key={step.title} className="install-step">
               <span className="install-step-number" aria-hidden="true">
                 {String(index + 1).padStart(2, "0")}
               </span>
               <h3>{step.title}</h3>
               <p>{step.description}</p>
+              <div className="install-command">
+                <code>{step.command}</code>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <ol className="install-steps">
+          {installationSteps.map((step, index) => (
+            <li key={step.title} id={installationStepId(step.title)} className="install-step">
+              <span className="install-step-number" aria-hidden="true">
+                {String(index + 1).padStart(2, "0")}
+              </span>
+              <h3>{step.title}</h3>
+              <p>{step.description}</p>
+              <label className="install-progress">
+                <input
+                  type="checkbox"
+                  checked={Boolean(installationProgress[installationStepId(step.title)])}
+                  onChange={() => toggleInstallationStep(installationStepId(step.title))}
+                />
+                Mark step complete
+              </label>
               <div className="install-command">
                 <code>{step.command}</code>
                 <button
@@ -2271,10 +2441,54 @@ export default function App() {
                 >
                   {copiedStep === index ? "Copied" : "Copy"}
                 </button>
+                <a
+                  className="step-link"
+                  href={`#${installationStepId(step.title)}`}
+                  onClick={() => copyInstallationLink(installationStepId(step.title))}
+                >
+                  Link
+                </a>
               </div>
             </li>
           ))}
         </ol>
+        <div className="compatibility-panel" aria-labelledby="compatibility-heading">
+          <h3 id="compatibility-heading">CLI compatibility</h3>
+          <label htmlFor="compatibility-workflow">Show rows for</label>
+          <select
+            id="compatibility-workflow"
+            value={compatibilityWorkflow}
+            onChange={(event) => setCompatibilityWorkflow(event.target.value as CommandName | "all")}
+          >
+            <option value="all">All workflows</option>
+            <option value="coverage">Coverage</option>
+            <option value="limits">Limits</option>
+            <option value="audit">Audit</option>
+          </select>
+          <div className="compatibility-table-wrap">
+            <table>
+              <caption className="sr-only">CLI versions filtered by workflow</caption>
+              <thead>
+                <tr>
+                  <th>Version</th>
+                  <th>Soroban SDK</th>
+                  <th>Stellar CLI</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filterCompatibilityRows(cliCompatibility, compatibilityWorkflow).map((row) => (
+                  <tr key={row.version}>
+                    <td><code>{row.version}</code></td>
+                    <td>{row.sorobanSdk}</td>
+                    <td>{row.stellarCli}</td>
+                    <td>{row.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
         <aside className="install-guide" aria-labelledby="install-guide-heading">
           <h3 id="install-guide-heading">Full installation instructions</h3>
           <p>
@@ -2495,6 +2709,10 @@ export default function App() {
                     ))}
                   </dl>
                   {renderModuleExample("events", "tests/events.rs", eventsExampleCode)}
+                  <h3>Cross-contract isolation</h3>
+                  <pre aria-label="event isolation example">
+                    <code>{eventIsolationExample}</code>
+                  </pre>
                   <h3>Capture scenarios</h3>
                   <div className="scenario-list">
                     {eventScenarioExamples.map((scenario) => (
@@ -2882,15 +3100,7 @@ export default function App() {
             {filteredModules.length > 0 ? (
               <div className="module-grid" id="module-grid">
                 {filteredModules.map((mod, index) => (
-                  <article
-                    key={mod.name}
-                    className="module-card"
-                    tabIndex={0}
-                    aria-label={`Module ${mod.name}: ${mod.description}`}
-                  >
-
                   <article key={mod.name} className="module-card" aria-labelledby={`module-heading-${mod.name}`}>
- main
                     <button
                       type="button"
                       className="module-card-select"
@@ -3273,13 +3483,9 @@ export default function App() {
                 aria-controls="command-workbench-panel"
                 tabIndex={command === name ? 0 : -1}
                 className={command === name ? "active" : ""}
- fix/command-shell-mobile-tabs-copy-12-15
-                onClick={() => setCommand(name)}
-                onKeyDown={(event) => handleCommandTabKeyDown(event, index)}
-
                 onClick={() => changeCommand(name)}
+                onKeyDown={(event) => handleCommandTabKeyDown(event, index)}
                 aria-pressed={command === name}
- main
               >
                 {name}
               </button>
@@ -3422,6 +3628,7 @@ export default function App() {
               <div className="preset-panel-actions">
                 <button type="button" className="button secondary" ref={importTriggerRef} onClick={openImportDialog}>Import bundle</button>
                 <button type="button" className="button secondary" onClick={exportSelectedPresets}>Export selected</button>
+              </div>
               </div>
             </div>
             {importStatus && (
@@ -3671,6 +3878,27 @@ export default function App() {
                   Available for HTML reports only. Opens the report in your default browser after generation.
                 </div>
               </label>
+              {/* Issue #452: Coverage report handoff note */}
+              <section className="limits-tool-card" aria-labelledby="coverage-handoff-heading">
+                <h3 id="coverage-handoff-heading">Coverage report handoff note</h3>
+                <p>
+                  Markdown note with the project path, the <code>{format}</code> report format and steps for the
+                  person who will run it.
+                </p>
+                <pre tabIndex={0} aria-label="Coverage handoff note Markdown" data-testid="coverage-handoff-note">
+                  <code>{coverageHandoffNote}</code>
+                </pre>
+                <button
+                  type="button"
+                  onClick={() => {
+                    copyToClipboard(coverageHandoffNote)
+                      .then(() => announce("Coverage handoff note copied"))
+                      .catch(() => announce("Copy failed; select the note text manually"));
+                  }}
+                >
+                  Copy handoff note
+                </button>
+              </section>
             </>
           )}
           {command === "limits" && (
@@ -3749,7 +3977,307 @@ export default function App() {
               </label>
             </div>
           )}
+          {command === "limits" && (
+            <div className="limits-tools">
+              {/* Issue #458: Derive the WASM path from a crate name */}
+              <section className="limits-tool-card" aria-labelledby="limits-crate-path-heading">
+                <h3 id="limits-crate-path-heading">Derive WASM path from a crate name</h3>
+                <p>
+                  Cargo writes release artifacts with hyphens replaced by underscores. Preview the path before
+                  applying it to the contract field.
+                </p>
+                <label htmlFor="limits-crate-name">Crate name</label>
+                <input
+                  id="limits-crate-name"
+                  type="text"
+                  className={fieldClasses}
+                  value={limitsCrateName}
+                  onChange={(event) => setLimitsCrateName(event.target.value)}
+                  placeholder="batch-payout"
+                  aria-describedby="limits-crate-path-preview"
+                />
+                <p id="limits-crate-path-preview" className="field-help" data-testid="limits-crate-path-preview">
+                  {limitsCrateName.trim() === ""
+                    ? "Enter a crate name to preview its release artifact path."
+                    : limitsWasmPathPreview.error
+                      ? limitsWasmPathPreview.error
+                      : <>
+                          Preview: <code>{limitsWasmPathPreview.path}</code>
+                          {limitsWasmPathPreview.normalized && " (hyphens normalized to underscores)"}
+                        </>}
+                </p>
+                <button
+                  type="button"
+                  disabled={!limitsWasmPathPreview.path}
+                  onClick={() => {
+                    markDraftEdited();
+                    setPath(limitsWasmPathPreview.path);
+                    announce(`Contract path set to ${limitsWasmPathPreview.path}`);
+                  }}
+                >
+                  Apply path
+                </button>
+              </section>
+
+              {/* Issue #460: Import function names from contract spec JSON */}
+              <section className="limits-tool-card" aria-labelledby="limits-spec-import-heading">
+                <h3 id="limits-spec-import-heading">Import function names from contract spec JSON</h3>
+                <p>
+                  Paste the JSON from <code>stellar contract info interface --output json</code>. Nothing is executed;
+                  commands are generated only.
+                </p>
+                <label htmlFor="limits-spec-json">Contract spec JSON</label>
+                <textarea
+                  id="limits-spec-json"
+                  className={fieldClasses}
+                  rows={5}
+                  value={limitsSpecJson}
+                  onChange={(event) => setLimitsSpecJson(event.target.value)}
+                  placeholder='[{"type":"function","name":"batch_payout","inputs":[],"outputs":[]}]'
+                />
+                {limitsSpecImport && limitsSpecImport.errors.length > 0 && (
+                  <ul role="alert" className="field-error" data-testid="limits-spec-errors">
+                    {limitsSpecImport.errors.map((error) => (
+                      <li key={error}>{error}</li>
+                    ))}
+                  </ul>
+                )}
+                {limitsSpecImport && limitsSpecImport.functions.length > 0 && (
+                  <ul className="limits-spec-functions" aria-label="Callable functions">
+                    {limitsSpecImport.functions.map((name) => (
+                      <li key={name}>
+                        <button
+                          type="button"
+                          aria-pressed={fn === name}
+                          onClick={() => {
+                            markDraftEdited();
+                            setFn(name);
+                            announce(`Function set to ${name}`);
+                          }}
+                        >
+                          {name}
+                        </button>{" "}
+                        <code>{buildCommand({ ...options, command: "limits", fn: name })}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="limits-tool-card" aria-labelledby="limits-worksheet-heading">
+                <h3 id="limits-worksheet-heading">Limits measurement worksheet</h3>
+                <p>
+                  Download a CSV with function, ramp, input size, and blank measurement columns for recording
+                  CPU instructions and memory usage. Commands are generated locally without executing contracts.
+                </p>
+                <label htmlFor="limits-worksheet-sizes">Worksheet input sizes</label>
+                <input
+                  id="limits-worksheet-sizes"
+                  type="text"
+                  className={fieldClasses}
+                  value={limitsWorksheetInputSizes}
+                  onChange={(event) => setLimitsWorksheetInputSizes(event.target.value)}
+                  placeholder="10, 50, 100, 500"
+                  aria-describedby="limits-worksheet-sizes-help"
+                />
+                <p id="limits-worksheet-sizes-help" className="field-help">
+                  Comma-separated positive whole numbers.{" "}
+                  {parsedLimitsInputSizes.length > 0
+                    ? `${limitsWorksheetRows.length} worksheet rows ready.`
+                    : "No valid sizes entered; the default sizes 10, 50, 100, 500 will be used."}
+                </p>
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={downloadLimitsWorksheetCsv}
+                  aria-label="Download Limits measurement worksheet CSV"
+                >
+                  Download CSV worksheet
+                </button>
+                <div className="limits-worksheet-preview">
+                  <table>
+                    <caption>Limits measurement worksheet preview</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Function</th>
+                        <th scope="col">Ramp</th>
+                        <th scope="col">Input size</th>
+                        <th scope="col">CPU instructions</th>
+                        <th scope="col">Memory bytes</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {limitsWorksheetRows.map((row) => (
+                        <tr key={row.inputSize}>
+                          <td><code>{row.functionName}</code></td>
+                          <td><code>{row.ramp}</code></td>
+                          <td>{row.inputSize}</td>
+                          <td />
+                          <td />
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="field-help">
+                    Generated command: <code>{limitsWorksheetRows[0]?.command}</code>
+                  </p>
+                </div>
+              </section>
+
+              <section className="limits-tool-card" aria-labelledby="limits-signature-heading">
+                <h3 id="limits-signature-heading">Suggest ramp names from pasted Rust signatures</h3>
+                <label htmlFor="limits-signature-input">Paste Rust signature</label>
+                <textarea
+                  id="limits-signature-input"
+                  className={fieldClasses}
+                  value={limitsSignatureInput}
+                  onChange={(event) => setLimitsSignatureInput(event.target.value)}
+                  rows={4}
+                  placeholder="pub fn batch_payout(env: Env, recipients: Vec<Address>, amount: i128)"
+                  aria-describedby="limits-signature-help"
+                />
+                <p id="limits-signature-help" className="field-help">
+                  Named parameters are listed below with the environment argument excluded. Select a parameter to use
+                  it as the ramp.
+                </p>
+                {limitsSignatureInput.trim() !== "" &&
+                  (limitsSignatureSuggestions.length > 0 ? (
+                    <ul className="limits-ramp-suggestions" aria-label="Suggested ramp parameters">
+                      {limitsSignatureSuggestions.map((name) => (
+                        <li key={name}>
+                          <button
+                            type="button"
+                            className="button secondary"
+                            onClick={() => {
+                              markDraftEdited();
+                              setRamp(name);
+                            }}
+                          >
+                            {name}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="field-help">No named parameters found in the pasted Rust signature.</p>
+                  ))}
+              </section>
+
+              <section className="limits-tool-card" aria-labelledby="limits-signature-preview-heading">
+                <h3 id="limits-signature-preview-heading">Limits signature preview</h3>
+                <p>
+                  The selected ramp parameter is highlighted in a representative <code>batch_payout</code>
+                  function signature. This preview uses a custom WASM path and never executes a contract.
+                </p>
+                <pre className="limits-signature-preview" aria-label="Highlighted batch payout function signature"><code>
+                  {highlightedLimitsExampleSignature.map((part, index) => part.highlighted ? (
+                    <mark key={`${part.text}-${index}`} className="limits-selected-parameter">{part.text}</mark>
+                  ) : <Fragment key={`${part.text}-${index}`}>{part.text}</Fragment>)}
+                </code></pre>
+                <p className="field-help">
+                  Generated command: <code>{limitsExampleCommand}</code>
+                </p>
+              </section>
+
+              <section className="limits-tool-card" aria-labelledby="limits-compare-heading">
+                <h3 id="limits-compare-heading">Compare Limits commands across WASM versions</h3>
+                <p>
+                  Enter two WASM artifact paths. Both commands share the current function and ramp inputs so you can
+                  compare resource limits across builds.
+                </p>
+                <div className="row">
+                  <label htmlFor="limits-comparison-path-a">
+                    <span>Version A WASM artifact path</span>
+                    <input
+                      id="limits-comparison-path-a"
+                      type="text"
+                      className={fieldClasses}
+                      value={limitsComparisonPathA}
+                      onChange={(event) => setLimitsComparisonPathA(event.target.value)}
+                      placeholder={options.path || fallbackValues.limitsContract}
+                    />
+                  </label>
+                  <label htmlFor="limits-comparison-path-b">
+                    <span>Version B WASM artifact path</span>
+                    <input
+                      id="limits-comparison-path-b"
+                      type="text"
+                      className={fieldClasses}
+                      value={limitsComparisonPathB}
+                      onChange={(event) => setLimitsComparisonPathB(event.target.value)}
+                      placeholder={options.path || fallbackValues.limitsContract}
+                    />
+                  </label>
+                </div>
+                <p className="field-help">
+                  A blank path falls back to the current contract path. Function and ramp stay shared.
+                </p>
+                <div className="limits-version-commands">
+                  {limitsComparisons.map((entry) => (
+                    <div key={entry.version}>
+                      <h4>{entry.label}: <code>{entry.artifactPath}</code></h4>
+                      <pre tabIndex={0} aria-label={`Limits command for ${entry.label}`}>
+                        <code>{entry.command}</code>
+                      </pre>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="limits-tool-card" aria-labelledby="limits-failure-heading">
+                <h3 id="limits-failure-heading">Explain Limits failure stages</h3>
+                <p>
+                  Distinguish artifact loading, function lookup, and argument selection errors. These are generated
+                  examples only; no contract is executed.
+                </p>
+                <label htmlFor="limits-failure-input">Paste a Limits error message</label>
+                <input
+                  id="limits-failure-input"
+                  type="text"
+                  className={fieldClasses}
+                  value={limitsFailureMessage}
+                  onChange={(event) => setLimitsFailureMessage(event.target.value)}
+                  placeholder="Error: failed to load WASM artifact"
+                  aria-describedby="limits-failure-match"
+                />
+                <p id="limits-failure-match" className="field-help">
+                  {limitsFailureMessage.trim() === ""
+                    ? "Paste an error to identify which stage it came from."
+                    : matchedLimitsFailure
+                      ? `Detected stage: ${matchedLimitsFailure.stage}. ${matchedLimitsFailure.summary}`
+                      : "No matching Limits failure stage was detected."}
+                </p>
+                <div className="limits-failure-stages">
+                  {limitsFailureExplanations.map((entry) => (
+                    <article
+                      key={entry.id}
+                      className={`limits-failure-stage${
+                        limitsFailureStageId === entry.id ? " active" : ""
+                      }`}
+                      aria-labelledby={`limits-failure-stage-${entry.id}`}
+                    >
+                      <h4 id={`limits-failure-stage-${entry.id}`}>{entry.stage}</h4>
+                      <p>{entry.summary}</p>
+                      <p>
+                        <strong>Example error:</strong> <code>{entry.exampleError}</code>
+                      </p>
+                      <p>
+                        <strong>Cause:</strong> {entry.cause}
+                      </p>
+                      <p>
+                        <strong>Next check:</strong> {entry.nextCheck}
+                      </p>
+                      <p>
+                        <strong>Example command:</strong> <code>{entry.exampleCommand}</code>
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            </div>
+          )}
           {command === "audit" && (
+            <>
             <label className="check">
               <span className="check-content">
                 {/* #100 — inline help text for strict checkbox */}
@@ -3765,7 +4293,6 @@ export default function App() {
                 When enabled, the audit command exits with a non-zero status if any warnings are found.
               </div>
             </label>
-            <>
               <label>
                 <div className="field-header">
                   <span>Repository root</span>
@@ -3789,21 +4316,30 @@ export default function App() {
                   </p>
                 )}
               </label>
-              <label className="check">
-                <span className="check-content">
-                  {/* #100 — inline help text for strict checkbox */}
-                  <input type="checkbox" checked={strict} onChange={(event) => setStrict(event.target.checked)} aria-label="Fail on warnings (Audit strict mode)" aria-describedby="strict-help" />
-                  <span>Fail on warnings</span>
-                </span>
-                {renderFlagExplanation(
-                  "audit.strict",
-                  <span className="badge badge-optional">Optional</span>,
-                  "audit strict",
-                )}
-                <div id="strict-help" className="field-help">
-                  When enabled, the audit command exits with a non-zero status if any warnings are found.
+              {/* Issue #468: Compare strict and standard Audit commands */}
+              <section className="limits-tool-card" aria-labelledby="audit-mode-compare-heading">
+                <h3 id="audit-mode-compare-heading">Compare strict and standard Audit commands</h3>
+                <p>
+                  Both commands scan <code>{auditModeComparison.path}</code>. Flag difference:{" "}
+                  {auditModeComparison.flagDifference.map((flag) => (
+                    <code key={flag}>{flag}</code>
+                  ))}
+                </p>
+                <div className="limits-version-commands">
+                  <div>
+                    <h4>Standard</h4>
+                    <pre tabIndex={0} aria-label="Standard Audit command" data-testid="audit-standard-command">
+                      <code>{auditModeComparison.standardCommand}</code>
+                    </pre>
+                  </div>
+                  <div>
+                    <h4>Strict</h4>
+                    <pre tabIndex={0} aria-label="Strict Audit command" data-testid="audit-strict-command">
+                      <code>{auditModeComparison.strictCommand}</code>
+                    </pre>
+                  </div>
                 </div>
-              </label>
+              </section>
             </>
           )}
 
@@ -4653,6 +5189,14 @@ export default function App() {
           </div>
           {installFaqOpen && (
             <div id="install-faq-panel" className="guide-panel">
+              {installationTroubleshooting.map((entry) => (
+                <div key={entry.title} className="install-troubleshooting">
+                  <h4>{entry.title}</h4>
+                  <p><strong>Cause:</strong> {entry.cause}</p>
+                  <p><strong>Solution:</strong> {entry.solution}</p>
+                  {entry.command && <code>{entry.command}</code>}
+                </div>
+              ))}
               <h4>cargo install fails with "failed to compile"</h4>
               <p><strong>Cause:</strong> Outdated Rust toolchain or missing system dependencies.</p>
               <p><strong>Solution:</strong></p>
