@@ -1781,3 +1781,181 @@ export const buildLimitsWorksheet = buildLimitsWorksheetRows;
 export const buildLimitsMeasurementWorksheet = buildLimitsWorksheetRows;
 export const buildLimitsWorksheetCsvDownload = buildLimitsWorksheetCsv;
 export const buildLimitsMeasurementWorksheetCsv = buildLimitsWorksheetCsv;
+
+// Issue #468: Compare strict and standard Audit commands for the same source path.
+export interface AuditModeComparison {
+  path: string;
+  standardCommand: string;
+  strictCommand: string;
+  flagDifference: string[];
+}
+
+/**
+ * Builds the standard and strict Audit commands for one source path so the
+ * only difference between them is the `--strict` flag (#468).
+ */
+export function compareAuditModes(options: CommandOptions): AuditModeComparison {
+  const base: CommandOptions = { ...options, command: "audit", optionalArgOrder: ["strict"] };
+  const standardCommand = buildCommand({ ...base, strict: false });
+  const strictCommand = buildCommand({ ...base, strict: true });
+  const standardArgs = new Set(standardCommand.split(" "));
+  const flagDifference = strictCommand.split(" ").filter((arg) => !standardArgs.has(arg));
+  return {
+    path: hasPath(options.path) ? options.path : fallbackValues.auditPath,
+    standardCommand,
+    strictCommand,
+    flagDifference,
+  };
+}
+
+// Issue #452: Coverage report handoff note.
+const coverageHandoffInstructions: Record<CommandOptions["format"], string[]> = {
+  html: [
+    "Run the command from the repository root.",
+    "Open the generated HTML report in a browser to review covered and uncovered lines.",
+    "Share screenshots or the report folder if you need a second review.",
+  ],
+  lcov: [
+    "Run the command from the repository root.",
+    "Upload or attach the generated lcov trace to your CI or coverage tool.",
+    "Compare totals against the previous lcov trace before merging.",
+  ],
+  text: [
+    "Run the command from the repository root.",
+    "Read the coverage summary printed in the terminal.",
+    "Paste the summary into the review thread or ticket.",
+  ],
+};
+
+/**
+ * Generates a Markdown handoff note for a Coverage draft with the project
+ * path, chosen report format, exact command and recipient instructions (#452).
+ */
+export function buildCoverageHandoffNote(options: CommandOptions): string {
+  const format = validateFormat(options.format) ? options.format : "html";
+  const coverageOptions: CommandOptions = { ...options, command: "coverage", format };
+  const projectPath = hasPath(options.path) ? options.path : ".";
+  const command = buildCommand(coverageOptions);
+  return [
+    "# Coverage report handoff",
+    "",
+    `- **Project path:** \`${projectPath}\``,
+    `- **Report format:** \`${format}\``,
+    "",
+    "## Command",
+    "",
+    "```bash",
+    command,
+    "```",
+    "",
+    "## Instructions for the recipient",
+    "",
+    ...coverageHandoffInstructions[format].map((step, index) => `${index + 1}. ${step}`),
+    "",
+  ].join("\n");
+}
+
+// Issue #458: Derive the Limits WASM path from a crate name.
+export const LIMITS_WASM_TARGET_DIR = "target/wasm32v1-none/release";
+
+export interface LimitsWasmPathPreview {
+  crateName: string;
+  artifactName: string;
+  path: string;
+  normalized: boolean;
+  error: string | null;
+}
+
+/**
+ * Previews the release WASM artifact path Cargo produces for a crate. Cargo
+ * replaces hyphens with underscores in artifact names, so `batch-payout`
+ * becomes `batch_payout.wasm` (#458).
+ */
+export function deriveLimitsWasmPath(crateName: string): LimitsWasmPathPreview {
+  const trimmed = crateName.trim();
+  const artifactName = trimmed.replace(/-/g, "_");
+  let error: string | null = null;
+  if (!trimmed) error = "Enter a crate name.";
+  else if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(trimmed)) {
+    error = "Crate names may only contain letters, digits, hyphens and underscores, and must start with a letter.";
+  }
+  return {
+    crateName: trimmed,
+    artifactName,
+    path: error ? "" : `${LIMITS_WASM_TARGET_DIR}/${artifactName}.wasm`,
+    normalized: artifactName !== trimmed,
+    error,
+  };
+}
+
+// Issue #460: Import Limits function names from contract spec JSON.
+export interface ContractSpecImport {
+  functions: string[];
+  errors: string[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const RUST_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function specEntryFunctionName(entry: unknown): { name?: string; isFunction: boolean } {
+  if (!isRecord(entry)) return { isFunction: false };
+  // Stellar CLI JSON: { "type": "function", "name": "..." }
+  if (entry.type === "function") {
+    return { name: typeof entry.name === "string" ? entry.name : undefined, isFunction: true };
+  }
+  // XDR-style JSON: { "function_v0": { "name": "..." } }
+  const wrapped = entry.function_v0 ?? entry.functionV0;
+  if (wrapped !== undefined) {
+    return {
+      name: isRecord(wrapped) && typeof wrapped.name === "string" ? wrapped.name : undefined,
+      isFunction: true,
+    };
+  }
+  return { isFunction: false };
+}
+
+/**
+ * Lists callable function names from a contract spec JSON document and reports
+ * malformed specs instead of throwing (#460). Accepts an array of spec entries
+ * or an object with a `functions` / `spec` array. Constructor and internal
+ * `__`-prefixed entries are skipped because Limits cannot call them directly.
+ */
+export function parseContractSpecFunctions(raw: string): ContractSpecImport {
+  const errors: string[] = [];
+  if (!raw.trim()) return { functions: [], errors: ["Paste a contract spec JSON document."] };
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch (error) {
+    return { functions: [], errors: [`Malformed spec: ${(error as Error).message}`] };
+  }
+  const entries = Array.isArray(data)
+    ? data
+    : isRecord(data) && Array.isArray(data.functions)
+      ? data.functions.map((fn) => (isRecord(fn) && fn.type === undefined ? { type: "function", ...fn } : fn))
+      : isRecord(data) && Array.isArray(data.spec)
+        ? data.spec
+        : null;
+  if (!entries) {
+    return { functions: [], errors: ["Malformed spec: expected an array of spec entries or a \"functions\" array."] };
+  }
+  const functions: string[] = [];
+  entries.forEach((entry, index) => {
+    const { name, isFunction } = specEntryFunctionName(entry);
+    if (!isFunction) return;
+    if (!name) {
+      errors.push(`Entry ${index} is a function without a string "name".`);
+      return;
+    }
+    if (!RUST_IDENTIFIER.test(name)) {
+      errors.push(`Entry ${index} has an invalid function name "${name}".`);
+      return;
+    }
+    if (name.startsWith("__")) return;
+    if (!functions.includes(name)) functions.push(name);
+  });
+  if (functions.length === 0 && errors.length === 0) errors.push("No callable functions found in the spec.");
+  return { functions, errors };
+}

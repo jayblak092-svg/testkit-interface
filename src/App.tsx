@@ -45,6 +45,10 @@ import {
   auditSourceTreeExample,
   auditOutputTriageGuide,
   generateAuditRerunNote,
+  compareAuditModes,
+  buildCoverageHandoffNote,
+  deriveLimitsWasmPath,
+  parseContractSpecFunctions,
 } from "./testkit";
 import { copyToClipboard } from "./clipboard";
 import { CORE_REPO_URL, INSTALL_GUIDE_URL, INTERFACE_REPO_URL } from "./links";
@@ -1188,6 +1192,9 @@ export default function App() {
   const [limitsComparisonPathA, setLimitsComparisonPathA] = useState("");
   const [limitsComparisonPathB, setLimitsComparisonPathB] = useState("");
   const [limitsFailureMessage, setLimitsFailureMessage] = useState("");
+  // Issues #458, #460 — Limits crate path derivation and spec import
+  const [limitsCrateName, setLimitsCrateName] = useState("");
+  const [limitsSpecJson, setLimitsSpecJson] = useState("");
   // Issue #81: Prerequisites checklist for coverage workflow
   const [coveragePrerequisitesOpen, setCoveragePrerequisitesOpen] = useState(false);
   const [checkedCoveragePrerequisites, setCheckedCoveragePrerequisites] = useState<Record<string, boolean>>({});
@@ -1572,6 +1579,20 @@ export default function App() {
   const limitsComparisons = useMemo(
     () => compareLimitsCommands(options, limitsComparisonPathA, limitsComparisonPathB),
     [options, limitsComparisonPathA, limitsComparisonPathB]
+  );
+  // Issue #468: strict vs standard Audit commands for the same path
+  const auditModeComparison = useMemo(() => compareAuditModes(options), [options]);
+  // Issue #452: Coverage handoff note
+  const coverageHandoffNote = useMemo(
+    () => (options.command === "coverage" ? buildCoverageHandoffNote(options) : ""),
+    [options]
+  );
+  // Issue #458: preview release WASM path from a crate name
+  const limitsWasmPathPreview = useMemo(() => deriveLimitsWasmPath(limitsCrateName), [limitsCrateName]);
+  // Issue #460: callable names from a contract spec JSON
+  const limitsSpecImport = useMemo(
+    () => (limitsSpecJson.trim() ? parseContractSpecFunctions(limitsSpecJson) : null),
+    [limitsSpecJson]
   );
   const limitsFailureExplanations = useMemo(
     () => explainLimitsFailureStages(options),
@@ -3857,6 +3878,27 @@ export default function App() {
                   Available for HTML reports only. Opens the report in your default browser after generation.
                 </div>
               </label>
+              {/* Issue #452: Coverage report handoff note */}
+              <section className="limits-tool-card" aria-labelledby="coverage-handoff-heading">
+                <h3 id="coverage-handoff-heading">Coverage report handoff note</h3>
+                <p>
+                  Markdown note with the project path, the <code>{format}</code> report format and steps for the
+                  person who will run it.
+                </p>
+                <pre tabIndex={0} aria-label="Coverage handoff note Markdown" data-testid="coverage-handoff-note">
+                  <code>{coverageHandoffNote}</code>
+                </pre>
+                <button
+                  type="button"
+                  onClick={() => {
+                    copyToClipboard(coverageHandoffNote)
+                      .then(() => announce("Coverage handoff note copied"))
+                      .catch(() => announce("Copy failed; select the note text manually"));
+                  }}
+                >
+                  Copy handoff note
+                </button>
+              </section>
             </>
           )}
           {command === "limits" && (
@@ -3937,6 +3979,91 @@ export default function App() {
           )}
           {command === "limits" && (
             <div className="limits-tools">
+              {/* Issue #458: Derive the WASM path from a crate name */}
+              <section className="limits-tool-card" aria-labelledby="limits-crate-path-heading">
+                <h3 id="limits-crate-path-heading">Derive WASM path from a crate name</h3>
+                <p>
+                  Cargo writes release artifacts with hyphens replaced by underscores. Preview the path before
+                  applying it to the contract field.
+                </p>
+                <label htmlFor="limits-crate-name">Crate name</label>
+                <input
+                  id="limits-crate-name"
+                  type="text"
+                  className={fieldClasses}
+                  value={limitsCrateName}
+                  onChange={(event) => setLimitsCrateName(event.target.value)}
+                  placeholder="batch-payout"
+                  aria-describedby="limits-crate-path-preview"
+                />
+                <p id="limits-crate-path-preview" className="field-help" data-testid="limits-crate-path-preview">
+                  {limitsCrateName.trim() === ""
+                    ? "Enter a crate name to preview its release artifact path."
+                    : limitsWasmPathPreview.error
+                      ? limitsWasmPathPreview.error
+                      : <>
+                          Preview: <code>{limitsWasmPathPreview.path}</code>
+                          {limitsWasmPathPreview.normalized && " (hyphens normalized to underscores)"}
+                        </>}
+                </p>
+                <button
+                  type="button"
+                  disabled={!limitsWasmPathPreview.path}
+                  onClick={() => {
+                    markDraftEdited();
+                    setPath(limitsWasmPathPreview.path);
+                    announce(`Contract path set to ${limitsWasmPathPreview.path}`);
+                  }}
+                >
+                  Apply path
+                </button>
+              </section>
+
+              {/* Issue #460: Import function names from contract spec JSON */}
+              <section className="limits-tool-card" aria-labelledby="limits-spec-import-heading">
+                <h3 id="limits-spec-import-heading">Import function names from contract spec JSON</h3>
+                <p>
+                  Paste the JSON from <code>stellar contract info interface --output json</code>. Nothing is executed;
+                  commands are generated only.
+                </p>
+                <label htmlFor="limits-spec-json">Contract spec JSON</label>
+                <textarea
+                  id="limits-spec-json"
+                  className={fieldClasses}
+                  rows={5}
+                  value={limitsSpecJson}
+                  onChange={(event) => setLimitsSpecJson(event.target.value)}
+                  placeholder='[{"type":"function","name":"batch_payout","inputs":[],"outputs":[]}]'
+                />
+                {limitsSpecImport && limitsSpecImport.errors.length > 0 && (
+                  <ul role="alert" className="field-error" data-testid="limits-spec-errors">
+                    {limitsSpecImport.errors.map((error) => (
+                      <li key={error}>{error}</li>
+                    ))}
+                  </ul>
+                )}
+                {limitsSpecImport && limitsSpecImport.functions.length > 0 && (
+                  <ul className="limits-spec-functions" aria-label="Callable functions">
+                    {limitsSpecImport.functions.map((name) => (
+                      <li key={name}>
+                        <button
+                          type="button"
+                          aria-pressed={fn === name}
+                          onClick={() => {
+                            markDraftEdited();
+                            setFn(name);
+                            announce(`Function set to ${name}`);
+                          }}
+                        >
+                          {name}
+                        </button>{" "}
+                        <code>{buildCommand({ ...options, command: "limits", fn: name })}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
               <section className="limits-tool-card" aria-labelledby="limits-worksheet-heading">
                 <h3 id="limits-worksheet-heading">Limits measurement worksheet</h3>
                 <p>
@@ -4189,6 +4316,30 @@ export default function App() {
                   </p>
                 )}
               </label>
+              {/* Issue #468: Compare strict and standard Audit commands */}
+              <section className="limits-tool-card" aria-labelledby="audit-mode-compare-heading">
+                <h3 id="audit-mode-compare-heading">Compare strict and standard Audit commands</h3>
+                <p>
+                  Both commands scan <code>{auditModeComparison.path}</code>. Flag difference:{" "}
+                  {auditModeComparison.flagDifference.map((flag) => (
+                    <code key={flag}>{flag}</code>
+                  ))}
+                </p>
+                <div className="limits-version-commands">
+                  <div>
+                    <h4>Standard</h4>
+                    <pre tabIndex={0} aria-label="Standard Audit command" data-testid="audit-standard-command">
+                      <code>{auditModeComparison.standardCommand}</code>
+                    </pre>
+                  </div>
+                  <div>
+                    <h4>Strict</h4>
+                    <pre tabIndex={0} aria-label="Strict Audit command" data-testid="audit-strict-command">
+                      <code>{auditModeComparison.strictCommand}</code>
+                    </pre>
+                  </div>
+                </div>
+              </section>
             </>
           )}
 
