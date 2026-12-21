@@ -1931,9 +1931,6 @@ footer {
   margin-top: var(--space-md);
   align-self: flex-start;
 }
- upstream/main
-
-
 @media (max-width: 600px) {
   footer {
     flex-direction: column;
@@ -2279,6 +2276,8 @@ main[data-guide-font="proportional"] .validation-hint {
 main[data-guide-font="proportional"] code,
 main[data-guide-font="proportional"] pre {
   font-family: var(--font-mono);
+}
+
 .builder.compact-workbench {
   gap: 8px;
   padding: 14px;
@@ -2306,4 +2305,129 @@ main[data-guide-font="proportional"] pre {
   .commands {
     grid-template-columns: 1fr;
   }
+}
+
+/* Limits authoring aids (#462, #463, #465, #466) */
+.limits-tools {
+  display: grid;
+  gap: var(--space-xl);
+  margin-top: var(--space-xl);
+}
+
+.limits-tool-card {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-xl);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-card);
+}
+
+.limits-tool-card h3,
+.limits-tool-card h4,
+.limits-tool-card p {
+  margin: 0;
+}
+
+.limits-tool-card > p,
+.limits-tool-card .field-help,
+.limits-failure-stage p {
+  color: var(--color-text-body);
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+
+.limits-tool-card label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--color-text-label);
+  font-size: 0.85rem;
+}
+
+.limits-ramp-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.limits-signature-preview {
+  margin: var(--space-md) 0;
+  padding: var(--space-md);
+  overflow-x: auto;
+  background: var(--color-surface-output);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-code);
+  font: .8rem/1.7 var(--font-mono);
+}
+
+.limits-selected-parameter {
+  padding: 0 .2em;
+  border-radius: 3px;
+  background: var(--color-accent);
+  color: var(--color-surface-output);
+}
+
+.limits-worksheet-preview {
+  overflow-x: auto;
+}
+
+.limits-worksheet-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.limits-worksheet-preview caption {
+  padding-bottom: var(--space-sm);
+  color: var(--color-text-muted);
+  text-align: left;
+}
+
+.limits-worksheet-preview th,
+.limits-worksheet-preview td {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+}
+
+.limits-version-commands {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.limits-version-commands pre,
+.limits-failure-stage code {
+  overflow-wrap: anywhere;
+}
+
+.limits-version-commands pre {
+  margin: 0.35rem 0 0;
+  padding: var(--space-md);
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-output);
+  color: var(--color-accent);
+  font: 0.78rem/1.6 var(--font-mono);
+}
+
+.limits-failure-stages {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.limits-failure-stage {
+  display: grid;
+  gap: 0.35rem;
+  padding: var(--space-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.limits-failure-stage.active {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-surface);
 }
