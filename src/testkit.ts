@@ -1433,6 +1433,17 @@ export function lookupCoverageTroubleshooting(symptom: string): CoverageTroubles
   );
 }
 
+// Issue #461: debug and release Limits previews from one contract name. Pure; never executes.
+export type BuildProfile = "debug" | "release";
+export const BUILD_PROFILES: readonly BuildProfile[] = ["debug", "release"];
+
+export function profileArtifactPath(contractName: string, profile: BuildProfile): string {
+  const name = contractName.trim().replace(/\.wasm$/, "");
+  return `target/wasm32v1-none/${profile}/${name}.wasm`;
+}
+
+export interface ProfilePreview {
+  profile: BuildProfile;
 /** Builds one quoted audit command per distinct source directory, skipping empty lines (#467). */
 export function buildAuditCommandsForRoots(roots: string | readonly string[], strict = false, shell: CommandOptions["shell"] = DEFAULT_SHELL): string[] {
   const lines = typeof roots === "string" ? roots.split(/\r?\n/) : roots;
@@ -1678,6 +1689,22 @@ export interface LimitsVersionComparison {
 }
 
 /**
+ * Previews Limits for both profiles. A custom WASM path containing a
+ * /release/ or /debug/ segment has that segment swapped per profile; any other
+ * custom path is used unchanged. Without a custom path, paths come from the contract name.
+ */
+export function previewLimitsProfiles(
+  options: CommandOptions,
+  contractName = "contract",
+  customPath = "",
+): ProfilePreview[] {
+  return BUILD_PROFILES.map((profile) => {
+    const custom = customPath.trim();
+    const artifactPath = custom
+      ? custom.replace(/\/(release|debug)\//, `/${profile}/`)
+      : profileArtifactPath(contractName, profile);
+    return { profile, artifactPath, command: buildCommand({ ...options, command: "limits", path: artifactPath }) };
+  });
  * Generates two Limits commands using the same function and ramp inputs while
  * pointing each command at a different WASM artifact path.
  */
