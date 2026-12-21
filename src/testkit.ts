@@ -1598,6 +1598,7 @@ export function parseRustFunctionParameters(pasted: string): RustSignatureParame
       const type = part.slice(colonIndex + 1).trim();
       const nameMatch = namePart.match(/([A-Za-z_][A-Za-z0-9_]*)\s*$/);
       if (!nameMatch || !type || nameMatch[1] === "_") continue;
+      if (isEnvironmentParameter({ name: nameMatch[1], type })) continue;
       parameters.push({ name: nameMatch[1], type });
     }
     signaturePattern.lastIndex = closeIndex + 1;
@@ -1617,6 +1618,38 @@ export function suggestRampNamesFromRustSignature(pasted: string): string[] {
     names.push(parameter.name);
   }
   return names;
+}
+
+export interface RustSignatureHighlight {
+  text: string;
+  highlighted: boolean;
+}
+
+/** Splits a Rust signature so the selected named parameter can be highlighted. */
+export function highlightRustSignatureParameter(
+  signature: string,
+  selectedParameter: string,
+): RustSignatureHighlight[] {
+  const selected = selectedParameter.trim();
+  if (!selected) return [{ text: signature, highlighted: false }];
+
+  const escaped = selected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const matcher = new RegExp(`\\b${escaped}(?=\\s*:)`, "g");
+  const parts: RustSignatureHighlight[] = [];
+  let cursor = 0;
+  let match = matcher.exec(signature);
+  while (match) {
+    if (match.index > cursor) {
+      parts.push({ text: signature.slice(cursor, match.index), highlighted: false });
+    }
+    parts.push({ text: match[0], highlighted: true });
+    cursor = match.index + match[0].length;
+    match = matcher.exec(signature);
+  }
+  if (cursor < signature.length) {
+    parts.push({ text: signature.slice(cursor), highlighted: false });
+  }
+  return parts.length > 0 ? parts : [{ text: signature, highlighted: false }];
 }
 
 export const suggestRampNames = suggestRampNamesFromRustSignature;

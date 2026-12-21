@@ -38,6 +38,7 @@ import {
   buildLimitsWorksheetRows,
   parseLimitsInputSizes,
   suggestRampNamesFromRustSignature,
+  highlightRustSignatureParameter,
   compareLimitsCommands,
   explainLimitsFailureStages,
   classifyLimitsFailure,
@@ -1115,7 +1116,7 @@ export default function App() {
 
   useEffect(() => {
     if (!focusedCommandView) return;
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         setFocusedCommandView(false);
         requestAnimationFrame(() => focusViewTriggerRef.current?.focus());
@@ -1552,6 +1553,21 @@ export default function App() {
   const limitsSignatureSuggestions = useMemo(
     () => suggestRampNamesFromRustSignature(limitsSignatureInput),
     [limitsSignatureInput]
+  );
+  const limitsExampleSignature = "pub fn batch_payout(env: Env, recipients: Vec<Address>, amount: i128)";
+  const limitsExampleCommand = useMemo(
+    () => buildCommand({
+      ...options,
+      command: "limits",
+      path: "custom/out/payout.wasm",
+      fn: "batch_payout",
+      ramp: ramp || "recipients",
+    }),
+    [options, ramp]
+  );
+  const highlightedLimitsExampleSignature = useMemo(
+    () => highlightRustSignatureParameter(limitsExampleSignature, ramp || "recipients"),
+    [limitsExampleSignature, ramp]
   );
   const limitsComparisons = useMemo(
     () => compareLimitsCommands(options, limitsComparisonPathA, limitsComparisonPathB),
@@ -3592,6 +3608,7 @@ export default function App() {
                 <button type="button" className="button secondary" ref={importTriggerRef} onClick={openImportDialog}>Import bundle</button>
                 <button type="button" className="button secondary" onClick={exportSelectedPresets}>Export selected</button>
               </div>
+              </div>
             </div>
             {importStatus && (
               <p className="preset-import-status" data-testid="preset-import-status">
@@ -4019,6 +4036,22 @@ export default function App() {
                   ))}
               </section>
 
+              <section className="limits-tool-card" aria-labelledby="limits-signature-preview-heading">
+                <h3 id="limits-signature-preview-heading">Limits signature preview</h3>
+                <p>
+                  The selected ramp parameter is highlighted in a representative <code>batch_payout</code>
+                  function signature. This preview uses a custom WASM path and never executes a contract.
+                </p>
+                <pre className="limits-signature-preview" aria-label="Highlighted batch payout function signature"><code>
+                  {highlightedLimitsExampleSignature.map((part, index) => part.highlighted ? (
+                    <mark key={`${part.text}-${index}`} className="limits-selected-parameter">{part.text}</mark>
+                  ) : <Fragment key={`${part.text}-${index}`}>{part.text}</Fragment>)}
+                </code></pre>
+                <p className="field-help">
+                  Generated command: <code>{limitsExampleCommand}</code>
+                </p>
+              </section>
+
               <section className="limits-tool-card" aria-labelledby="limits-compare-heading">
                 <h3 id="limits-compare-heading">Compare Limits commands across WASM versions</h3>
                 <p>
@@ -4117,6 +4150,7 @@ export default function App() {
             </div>
           )}
           {command === "audit" && (
+            <>
             <label className="check">
               <span className="check-content">
                 {/* #100 — inline help text for strict checkbox */}
@@ -4132,7 +4166,6 @@ export default function App() {
                 When enabled, the audit command exits with a non-zero status if any warnings are found.
               </div>
             </label>
-            <>
               <label>
                 <div className="field-header">
                   <span>Repository root</span>

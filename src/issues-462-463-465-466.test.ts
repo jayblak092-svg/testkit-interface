@@ -6,6 +6,7 @@ import {
   classifyLimitsFailure,
   compareLimitsCommands,
   explainLimitsFailureStages,
+  highlightRustSignatureParameter,
   parseRustFunctionParameters,
   suggestRampNamesFromRustSignature,
   type CommandOptions,
@@ -137,5 +138,28 @@ describe("issue #466 Limits failure stages", () => {
 
   it("keeps the shared command fixture available to the command builder", () => {
     expect(buildCommand(fixture)).toContain("--contract custom/out/payout.wasm");
+  });
+});
+
+describe("issue #459 Limits signature preview", () => {
+  it("highlights the selected batch_payout argument without changing the signature", () => {
+    const signature = "pub fn batch_payout(env: Env, recipients: Vec<Address>, amount: i128)";
+    const parts = highlightRustSignatureParameter(signature, "recipients");
+
+    expect(parts.filter((part) => part.highlighted).map((part) => part.text)).toEqual(["recipients"]);
+    expect(parts.map((part) => part.text).join("")).toBe(signature);
+  });
+
+  it("keeps the custom WASM fixture and batch_payout command offline", () => {
+    const command = buildCommand({
+      ...fixture,
+      path: "custom/out/payout.wasm",
+      fn: "batch_payout",
+      ramp: "recipients",
+    });
+
+    expect(command).toBe(
+      "soroban-testkit limits --contract custom/out/payout.wasm --fn batch_payout --ramp recipients",
+    );
   });
 });

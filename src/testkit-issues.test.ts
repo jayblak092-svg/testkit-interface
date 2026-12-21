@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   importConfigFromJson,
   validateConfiguration,
-  type CommandOptions,
 } from "./testkit";
 
 describe("Issue #484: Handle UTF-8 BOMs in imported configuration files", () => {
