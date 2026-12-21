@@ -279,7 +279,7 @@ export function quoteShellArg(
 ): string {
   if (value.includes("\0")) throw new Error("Shell arguments cannot contain NUL characters");
   if (!alwaysQuote && /^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) return value;
-  const requiresSingleQuotes = ['"', "'", "$", String.fromCharCode(96), "\\", "\n", "\r", "!"]
+  const requiresSingleQuotes = ['"', "'", "$", String.fromCharCode(96), "\\", "!"]
     .some((character) => value.includes(character));
   if (!requiresSingleQuotes) return '"' + value + '"';
   if (shell === "fish") {
@@ -287,10 +287,6 @@ export function quoteShellArg(
   }
   return "'" + value.replace(/'/g, "'\"'\"'") + "'";
 }
-const quote = (value: string, options: CommandOptions) =>
-  quoteShellArg(protectOptionPrefix(value), options.shell);
-  quoteShellArg(value, options.shell);
-
 /**
  * A path that begins with "-" would be parsed by the CLI as an option flag
  * (e.g. "--format" or "-v"). Anchor such relative paths to the current
@@ -301,7 +297,6 @@ const protectOptionPrefix = (value: string) =>
 
 const hasPath = (value: string) => value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "").length > 0;
 
-const quotePath = (value: string, options: CommandOptions) =>
 const quote = (value: string, options?: CommandOptions) =>
   quoteShellArg(value, options?.shell ?? DEFAULT_SHELL);
 
@@ -367,7 +362,6 @@ export function buildCommand(options: CommandOptions): string {
     }
     return [
       "soroban-testkit coverage",
-      options.path && quote(options.path, options),
       hasPath(options.path) ? quotePath(options.path, options) : "",
       ...buildOptionalArgs(options),
     ]
@@ -379,7 +373,6 @@ export function buildCommand(options: CommandOptions): string {
     return [
       "soroban-testkit limits",
       "--contract",
-      quote(options.path || fallbackValues.limitsContract, options),
       quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract, options),
       "--fn",
       quote(options.fn || fallbackValues.limitsFunction, options),
@@ -390,7 +383,6 @@ export function buildCommand(options: CommandOptions): string {
 
   return [
     "soroban-testkit audit",
-    quote(options.path || fallbackValues.auditPath, options),
     quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options),
     ...buildOptionalArgs(options),
   ]
@@ -408,7 +400,6 @@ export function formatCommandLine(
 
   if (options.command === "coverage") {
     const args: string[] = [];
-    if (options.path) args.push(quote(options.path, options));
     if (hasPath(options.path)) args.push(quotePath(options.path, options));
     args.push(...buildOptionalArgs(options));
 
@@ -436,7 +427,6 @@ export function formatCommandLine(
   }
 
   // audit
-  const auditPath = quote(options.path || fallbackValues.auditPath, options);
   const auditPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options);
   const auditArgs = buildOptionalArgs(options).map((arg) => `  ${arg}`);
 
@@ -448,138 +438,67 @@ export function formatCommandLine(
 }
 
 // Issue #144: Format command with explanatory comments
-// Keep comment lines *before* the shell command: inline comments after a
-// backslash continuation would turn the next argument into a new command.
+// Comments appear as inline annotations on each continuation line so the
+// generated block remains a single valid shell command.
 export function formatCommandWithComments(options: CommandOptions): string {
-  const comments =
-    options.command === "coverage"
-      ? [
-          "# Generate contract-test coverage through cargo-llvm-cov",
-          "# Project or contract path",
-          "# Output format: html, lcov, or text",
-          ...(options.open ? ["# Open report in browser"] : []),
-        ]
-      : options.command === "limits"
-        ? [
-            "# Ramp a contract input to find its practical resource ceiling",
-            "# Path to compiled WASM artifact",
-            "# Function to probe for limits",
-            "# Parameter to increase",
-          ]
-        : [
-            "# Scan contract sources for auth, arithmetic, and TTL risks",
-            "# Contract source directory",
-            ...(options.strict ? ["# Fail on warnings"] : []),
-          ];
-  return [...comments, formatCommandLine(options, true)].join("\n");
-}
-
-// Issue #145: Format command as a reusable Bash script.
-// The script has a Bash shebang regardless of the interactive shell selector.
-export function formatCommandAsScript(options: CommandOptions): string {
-  const lines = [
-    "#!/usr/bin/env bash",
-    "",
-    "# Soroban Testkit command script",
-    `# Generated: ${new Date().toISOString()}`,
-    `# Workflow: ${options.command}`,
-    "",
-    "set -e  # Exit on error",
-    "",
-  ];
-
-  const assignment = (value: string) => quoteShellArg(value, "bash", true);
-  const addCommand = (name: string, args: string[]) => {
-    if (args.length === 0) {
-      lines.push(`soroban-testkit ${name}`);
-    } else {
-      lines.push(`soroban-testkit ${name} \\`);
-      args.forEach((arg, index) => {
-        lines.push(`  ${arg}${index < args.length - 1 ? " \\" : ""}`);
-      });
-    }
-  };
-
   if (options.command === "coverage") {
-    lines.push("# Coverage workflow configuration");
-    lines.push(`PROJECT_PATH=${assignment(options.path || ".")}`);
-    lines.push(`FORMAT=${assignment(options.format)}`);
-    lines.push(`OPEN_REPORT=${options.open ? "true" : "false"}`);
-    lines.push("");
-    lines.push("# Generate coverage report");
-    addCommand("coverage", ['"$PROJECT_PATH"', ...buildOptionalArgs(options)]);
-  } else if (options.command === "limits") {
-    lines.push("# Resource limits configuration");
-    lines.push(`CONTRACT=${assignment(options.path || fallbackValues.limitsContract)}`);
-    lines.push(`FUNCTION=${assignment(options.fn || fallbackValues.limitsFunction)}`);
-    lines.push(`RAMP_PARAM=${assignment(options.ramp || fallbackValues.limitsRamp)}`);
-    lines.push("");
-    lines.push("# Run resource limits test");
-    addCommand("limits", ['--contract "$CONTRACT"', '--fn "$FUNCTION"', '--ramp "$RAMP_PARAM"']);
-  } else {
-    lines.push("# Audit workflow configuration");
-    lines.push(`SOURCE_PATH=${assignment(options.path || fallbackValues.auditPath)}`);
-    lines.push(`STRICT_MODE=${options.strict ? "true" : "false"}`);
-    lines.push("");
-    lines.push("# Run security audit");
-    addCommand("audit", ['"$SOURCE_PATH"', ...buildOptionalArgs(options)]);
-  }
-
-  lines.push("", 'echo "Command completed successfully"');
-  const comments: string[] = [];
-
-  if (options.command === "coverage") {
-    comments.push("# Generate contract-test coverage through cargo-llvm-cov");
-    comments.push("soroban-testkit coverage \\");
-    if (hasPath(options.path)) {
-      comments.push(`  ${quotePath(options.path, options)} \\  # Project or contract path`);
-    }
+    const pathPart = hasPath(options.path) ? quotePath(options.path, options) : "";
     const optionalArgs = buildOptionalArgs(options);
+    const lines: string[] = ["# Generate contract-test coverage through cargo-llvm-cov", "soroban-testkit coverage \\"];
+    if (pathPart) {
+      const needsContinuation = optionalArgs.length > 0;
+      lines.push(`  ${pathPart}${needsContinuation ? " \\" : ""}  # Project or contract path`);
+    }
     optionalArgs.forEach((arg, index) => {
       const isLast = index === optionalArgs.length - 1;
       if (arg.includes("--format")) {
-        comments.push(`  ${arg}${isLast ? "" : " \\"}  # Output format: html, lcov, or text`);
+        lines.push(`  ${arg}${isLast ? "" : " \\"}  # Output format: html, lcov, or text`);
       } else if (arg.includes("--open")) {
-        comments.push(`  ${arg}${isLast ? "" : " \\"}  # Open report in browser`);
+        lines.push(`  ${arg}${isLast ? "" : " \\"}  # Open report in browser`);
       } else {
-        comments.push(`  ${arg}${isLast ? "" : " \\"}`);
+        lines.push(`  ${arg}${isLast ? "" : " \\"}`);
       }
     });
-    if (optionalArgs.length === 0 && hasPath(options.path)) {
-      comments[comments.length - 1] = comments[comments.length - 1].replace(" \\", "");
+    if (!pathPart && optionalArgs.length === 0) {
+      lines[lines.length - 1] = lines[lines.length - 1].replace(" \\", "");
     }
-  } else if (options.command === "limits") {
-    comments.push("# Ramp a contract input to find its practical resource ceiling");
-    const contractPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract, options);
-    const fn = options.fn || fallbackValues.limitsFunction;
-    const ramp = options.ramp || fallbackValues.limitsRamp;
-
-    comments.push("soroban-testkit limits \\");
-    comments.push(`  --contract ${contractPath} \\  # Path to compiled WASM artifact`);
-    comments.push(`  --fn ${fn} \\  # Function to probe for limits`);
-    comments.push(`  --ramp ${ramp}  # Parameter to increase`);
-  } else {
-    comments.push("# Scan contract sources for auth, arithmetic, and TTL risks");
-    const auditPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options);
-    comments.push("soroban-testkit audit \\");
-
-    const optionalArgs = buildOptionalArgs(options);
-    if (optionalArgs.length > 0) {
-      comments.push(`  ${auditPath} \\  # Contract source directory`);
-      optionalArgs.forEach((arg, index) => {
-        const isLast = index === optionalArgs.length - 1;
-        if (arg.includes("--strict")) {
-          comments.push(`  ${arg}${isLast ? "" : " \\"}  # Fail on warnings`);
-        } else {
-          comments.push(`  ${arg}${isLast ? "" : " \\"}`);
-        }
-      });
-    } else {
-      comments.push(`  ${auditPath}  # Contract source directory`);
-    }
+    return lines.join("\n");
   }
 
-  return comments.join("\n");
+  if (options.command === "limits") {
+    const contractPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.limitsContract, options);
+    const fn = quote(options.fn || fallbackValues.limitsFunction, options);
+    const ramp = quote(options.ramp || fallbackValues.limitsRamp, options);
+    return [
+      "# Ramp a contract input to find its practical resource ceiling",
+      "soroban-testkit limits \\",
+      `  --contract ${contractPath} \\  # Path to compiled WASM artifact`,
+      `  --fn ${fn} \\  # Function to probe for limits`,
+      `  --ramp ${ramp}  # Parameter to increase`,
+    ].join("\n");
+  }
+
+  // audit
+  const auditPath = quotePath(hasPath(options.path) ? options.path : fallbackValues.auditPath, options);
+  const optionalArgs = buildOptionalArgs(options);
+  const lines: string[] = [
+    "# Scan contract sources for auth, arithmetic, and TTL risks",
+    "soroban-testkit audit \\",
+  ];
+  if (optionalArgs.length > 0) {
+    lines.push(`  ${auditPath} \\  # Contract source directory`);
+    optionalArgs.forEach((arg, index) => {
+      const isLast = index === optionalArgs.length - 1;
+      if (arg.includes("--strict")) {
+        lines.push(`  ${arg}${isLast ? "" : " \\"}  # Fail on warnings`);
+      } else {
+        lines.push(`  ${arg}${isLast ? "" : " \\"}`);
+      }
+    });
+  } else {
+    lines.push(`  ${auditPath}  # Contract source directory`);
+  }
+  return lines.join("\n");
 }
 
 // Issue #145: Format command as a reusable shell script
@@ -1525,6 +1444,246 @@ export function profileArtifactPath(contractName: string, profile: BuildProfile)
 
 export interface ProfilePreview {
   profile: BuildProfile;
+/** Builds one quoted audit command per distinct source directory, skipping empty lines (#467). */
+export function buildAuditCommandsForRoots(roots: string | readonly string[], strict = false, shell: CommandOptions["shell"] = DEFAULT_SHELL): string[] {
+  const lines = typeof roots === "string" ? roots.split(/\r?\n/) : roots;
+  const seen = new Set<string>();
+  const commands: string[] = [];
+  for (const line of lines) {
+    const dir = line.trim().replace(/(?<=.)\/+$/, "");
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    commands.push(["soroban-testkit audit", quoteShellArg(dir.startsWith("-") ? `./${dir}` : dir, shell), ...(strict ? ["--strict"] : [])].join(" "));
+  }
+  return commands;
+// Issue #462: Limits measurement worksheet. Pure helpers; never execute contracts.
+export const LIMITS_WORKSHEET_MEASUREMENT_COLUMNS = ["cpu_instructions", "memory_bytes"] as const;
+export const LIMITS_WORKSHEET_COLUMNS = [
+  "function",
+  "ramp",
+  "input_size",
+  ...LIMITS_WORKSHEET_MEASUREMENT_COLUMNS,
+] as const;
+export const DEFAULT_LIMITS_INPUT_SIZES = [10, 50, 100, 500] as const;
+
+export interface LimitsWorksheetRow {
+  functionName: string;
+  ramp: string;
+  inputSize: number;
+  artifactPath: string;
+  command: string;
+}
+
+/** Parses comma, space, or newline separated positive integral input sizes. */
+export function parseLimitsInputSizes(
+  input: string | readonly (string | number)[],
+): number[] {
+  const rawValues = typeof input === "string" ? input.split(/[\s,;]+/) : input.map(String);
+  const seen = new Set<number>();
+  const sizes: number[] = [];
+  for (const raw of rawValues) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const value = Number(trimmed);
+    if (!Number.isInteger(value) || value <= 0 || seen.has(value)) continue;
+    seen.add(value);
+    sizes.push(value);
+  }
+  return sizes;
+}
+
+/** Builds worksheet rows with the shared function and ramp across input sizes. */
+export function buildLimitsWorksheetRows(
+  options: CommandOptions,
+  inputSizes: string | readonly (string | number)[] = DEFAULT_LIMITS_INPUT_SIZES,
+): LimitsWorksheetRow[] {
+  const sizes = parseLimitsInputSizes(inputSizes);
+  const effectiveSizes = sizes.length > 0 ? sizes : [...DEFAULT_LIMITS_INPUT_SIZES];
+  const artifactPath = hasPath(options.path) ? options.path : fallbackValues.limitsContract;
+  const functionName = options.fn.trim() || fallbackValues.limitsFunction;
+  const ramp = options.ramp.trim() || fallbackValues.limitsRamp;
+  const command = buildCommand({ ...options, command: "limits", path: artifactPath, fn: functionName, ramp });
+  return effectiveSizes.map((inputSize) => ({
+    functionName,
+    ramp,
+    inputSize,
+    artifactPath,
+    command,
+  }));
+}
+
+const escapeCsvCell = (value: string | number): string => {
+  const text = String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+/**
+ * Builds a downloadable CSV with function, ramp, input size, and blank
+ * measurement columns for recording CPU instructions and memory bytes.
+ */
+export function buildLimitsWorksheetCsv(
+  options: CommandOptions,
+  inputSizes: string | readonly (string | number)[] = DEFAULT_LIMITS_INPUT_SIZES,
+): string {
+  const rows = buildLimitsWorksheetRows(options, inputSizes);
+  const lines = [LIMITS_WORKSHEET_COLUMNS.join(",")];
+  for (const row of rows) {
+    lines.push(
+      [
+        escapeCsvCell(row.functionName),
+        escapeCsvCell(row.ramp),
+        escapeCsvCell(row.inputSize),
+        ...LIMITS_WORKSHEET_MEASUREMENT_COLUMNS.map(() => ""),
+      ].join(","),
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+// Issue #463: Suggest ramp parameter names from pasted Rust signatures.
+export interface RustSignatureParameter {
+  name: string;
+  type: string;
+}
+
+const splitRustParameters = (parameterList: string): string[] => {
+  const parts: string[] = [];
+  let current = "";
+  let angleDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  for (const character of parameterList) {
+    if (character === "<") angleDepth += 1;
+    if (character === ">") angleDepth = Math.max(0, angleDepth - 1);
+    if (character === "(") parenDepth += 1;
+    if (character === ")") parenDepth = Math.max(0, parenDepth - 1);
+    if (character === "[") bracketDepth += 1;
+    if (character === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+    if (character === "{") braceDepth += 1;
+    if (character === "}") braceDepth = Math.max(0, braceDepth - 1);
+    if (
+      character === "," &&
+      angleDepth === 0 &&
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      braceDepth === 0
+    ) {
+      parts.push(current);
+      current = "";
+    } else {
+      current += character;
+    }
+  }
+  if (current.trim()) parts.push(current);
+  return parts;
+};
+
+const isEnvironmentParameter = (parameter: RustSignatureParameter): boolean => {
+  const name = parameter.name.toLowerCase();
+  if (name === "env" || name === "_env" || name === "environment") return true;
+  const compactType = parameter.type.replace(/\s+/g, "");
+  return /(?:^|[<&,(])(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:Env|TestEnv)(?=$|[>,)])/.test(compactType);
+};
+
+/** Parses named parameters from every Rust `fn` signature in the pasted text. */
+export function parseRustFunctionParameters(pasted: string): RustSignatureParameter[] {
+  const source = pasted
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\/\/[^\n\r]*/g, "");
+  const parameters: RustSignatureParameter[] = [];
+  const signaturePattern = /\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^>{}()]*>)?\s*\(/g;
+  let signature = signaturePattern.exec(source);
+  while (signature) {
+    const openIndex = signaturePattern.lastIndex - 1;
+    let depth = 0;
+    let closeIndex = -1;
+    for (let index = openIndex; index < source.length; index += 1) {
+      if (source[index] === "(") depth += 1;
+      else if (source[index] === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          closeIndex = index;
+          break;
+        }
+      }
+    }
+    if (closeIndex < 0) break;
+    const parameterList = source.slice(openIndex + 1, closeIndex);
+    for (const rawPart of splitRustParameters(parameterList)) {
+      const part = rawPart
+        .replace(/^\s*(?:#\[[^\]]*\]\s*)+/, "")
+        .trim();
+      if (!part || /^(?:&\s*)?(?:mut\s+)?self(?:\s*:.*)?$/.test(part)) continue;
+      const colonIndex = part.indexOf(":");
+      if (colonIndex < 0) continue;
+      const namePart = part.slice(0, colonIndex).replace(/^(?:mut|ref)\s+/, "").trim();
+      const type = part.slice(colonIndex + 1).trim();
+      const nameMatch = namePart.match(/([A-Za-z_][A-Za-z0-9_]*)\s*$/);
+      if (!nameMatch || !type || nameMatch[1] === "_") continue;
+      if (isEnvironmentParameter({ name: nameMatch[1], type })) continue;
+      parameters.push({ name: nameMatch[1], type });
+    }
+    signaturePattern.lastIndex = closeIndex + 1;
+    signature = signaturePattern.exec(source);
+  }
+  return parameters;
+}
+
+/** Lists unique named parameters from pasted Rust signatures, excluding the environment argument. */
+export function suggestRampNamesFromRustSignature(pasted: string): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const parameter of parseRustFunctionParameters(pasted)) {
+    if (isEnvironmentParameter(parameter)) continue;
+    if (seen.has(parameter.name)) continue;
+    seen.add(parameter.name);
+    names.push(parameter.name);
+  }
+  return names;
+}
+
+export interface RustSignatureHighlight {
+  text: string;
+  highlighted: boolean;
+}
+
+/** Splits a Rust signature so the selected named parameter can be highlighted. */
+export function highlightRustSignatureParameter(
+  signature: string,
+  selectedParameter: string,
+): RustSignatureHighlight[] {
+  const selected = selectedParameter.trim();
+  if (!selected) return [{ text: signature, highlighted: false }];
+
+  const escaped = selected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const matcher = new RegExp(`\\b${escaped}(?=\\s*:)`, "g");
+  const parts: RustSignatureHighlight[] = [];
+  let cursor = 0;
+  let match = matcher.exec(signature);
+  while (match) {
+    if (match.index > cursor) {
+      parts.push({ text: signature.slice(cursor, match.index), highlighted: false });
+    }
+    parts.push({ text: match[0], highlighted: true });
+    cursor = match.index + match[0].length;
+    match = matcher.exec(signature);
+  }
+  if (cursor < signature.length) {
+    parts.push({ text: signature.slice(cursor), highlighted: false });
+  }
+  return parts.length > 0 ? parts : [{ text: signature, highlighted: false }];
+}
+
+export const suggestRampNames = suggestRampNamesFromRustSignature;
+export const suggestRampParameters = suggestRampNamesFromRustSignature;
+export const suggestRampsFromRustSignature = suggestRampNamesFromRustSignature;
+export const parseRustSignatureParameters = parseRustFunctionParameters;
+
+// Issue #465: Compare Limits commands for two WASM artifact versions with shared inputs.
+export interface LimitsVersionComparison {
+  version: "A" | "B";
+  label: string;
   artifactPath: string;
   command: string;
 }
@@ -1546,4 +1705,410 @@ export function previewLimitsProfiles(
       : profileArtifactPath(contractName, profile);
     return { profile, artifactPath, command: buildCommand({ ...options, command: "limits", path: artifactPath }) };
   });
+ * Generates two Limits commands using the same function and ramp inputs while
+ * pointing each command at a different WASM artifact path.
+ */
+export function compareLimitsCommands(
+  options: CommandOptions,
+  artifactPathA: string,
+  artifactPathB: string,
+): LimitsVersionComparison[] {
+  const fallbackPath = hasPath(options.path) ? options.path : fallbackValues.limitsContract;
+  const paths: Array<{ version: "A" | "B"; label: string; artifactPath: string }> = [
+    { version: "A", label: "Version A", artifactPath: artifactPathA.trim() || fallbackPath },
+    { version: "B", label: "Version B", artifactPath: artifactPathB.trim() || fallbackPath },
+  ];
+  const fn = options.fn.trim() || fallbackValues.limitsFunction;
+  const ramp = options.ramp.trim() || fallbackValues.limitsRamp;
+  return paths.map((entry) => ({
+    ...entry,
+    command: buildCommand({ ...options, command: "limits", path: entry.artifactPath, fn, ramp }),
+  }));
+}
+
+export const compareLimitsVersions = compareLimitsCommands;
+export const buildLimitsVersionComparison = compareLimitsCommands;
+export const compareLimitsAcrossVersions = compareLimitsCommands;
+
+// Issue #466: Distinguish Limits artifact loading, function lookup, and argument selection failures.
+export type LimitsFailureStageId = "artifact-loading" | "function-lookup" | "argument-selection";
+
+export interface LimitsFailureStageExplanation {
+  id: LimitsFailureStageId;
+  stage: "Artifact loading" | "Function lookup" | "Argument selection";
+  summary: string;
+  exampleError: string;
+  cause: string;
+  nextCheck: string;
+  exampleCommand: string;
+}
+
+/**
+ * Builds examples for the three failure stages using the configured WASM path,
+ * function, and ramp parameter. Pure; no contract or CLI command is executed.
+ */
+export function explainLimitsFailureStages(options: CommandOptions): LimitsFailureStageExplanation[] {
+  const artifactPath = hasPath(options.path) ? options.path : fallbackValues.limitsContract;
+  const fn = options.fn.trim() || fallbackValues.limitsFunction;
+  const ramp = options.ramp.trim() || fallbackValues.limitsRamp;
+  const command = buildCommand({ ...options, command: "limits", path: artifactPath, fn, ramp });
+  const quotedArtifact = quoteShellArg(protectOptionPrefix(artifactPath));
+  return [
+    {
+      id: "artifact-loading",
+      stage: "Artifact loading",
+      summary: "The compiled WASM artifact could not be read or decoded before exports were inspected.",
+      exampleError: `Error: failed to load WASM artifact "${artifactPath}": No such file or directory`,
+      cause: "The --contract path is missing, points to a directory, or references a build that has not produced the file.",
+      nextCheck: `Confirm the custom artifact exists before re-running: test -f ${quotedArtifact}`,
+      exampleCommand: command,
+    },
+    {
+      id: "function-lookup",
+      stage: "Function lookup",
+      summary: "The artifact loaded, but the requested function name was not found in its export table.",
+      exampleError: `Error: function "${fn}" was not found in artifact "${artifactPath}"`,
+      cause: "The --fn value does not match an exported entry point, differs by case, or comes from a stale artifact.",
+      nextCheck: `Check that "${fn}" is exported by the contract that produced this WASM artifact.`,
+      exampleCommand: command,
+    },
+    {
+      id: "argument-selection",
+      stage: "Argument selection",
+      summary: "The function was found, but the ramp value did not match a selectable named argument.",
+      exampleError: `Error: ramp parameter "${ramp}" is not a named argument of "${fn}"`,
+      cause: "The --ramp value is not present in the function signature, or the environment argument was selected instead.",
+      nextCheck: `Paste the Rust signature for "${fn}" and choose a named parameter other than env.`,
+      exampleCommand: command,
+    },
+  ];
+}
+
+/** Classifies a Limit failure message into one of the three user-facing stages. */
+export function classifyLimitsFailure(errorMessage: string): LimitsFailureStageId | null {
+  const message = errorMessage.toLowerCase();
+  if (!message.trim()) return null;
+  const mentionsFunction = /\b(?:function|fn|exports?|exported|symbol)\b/.test(message);
+  const describesLookupFailure =
+    /\b(?:not found|missing|unknown|unrecognized|unsupported|lookup|no such|not exported|does not exist|absent|invalid)\b/.test(
+      message,
+    );
+  if (mentionsFunction && describesLookupFailure) {
+    return "function-lookup";
+  }
+  const mentionsArtifact = /\b(?:wasm|artifact|file|path)\b|\.wasm\b|--contract/.test(message);
+  const describesArtifactFailure =
+    /\b(?:not found|missing|load|read|open|decode|exist|denied|invalid|corrupt|parse|malformed|failed|error|unable|enoent)\b/.test(
+      message,
+    );
+  if (
+    (mentionsArtifact && describesArtifactFailure) ||
+    /\b(?:no such file|enoent)\b/.test(message)
+  ) {
+    return "artifact-loading";
+  }
+  if (/\b(?:ramp|argument|parameter|signature|named arg)\b/.test(message)) {
+    return "argument-selection";
+  }
+  return null;
+}
+
+export const classifyLimitsError = classifyLimitsFailure;
+export const explainLimitsFailure = explainLimitsFailureStages;
+export const getLimitsFailureStages = explainLimitsFailureStages;
+export const buildLimitsWorksheet = buildLimitsWorksheetRows;
+export const buildLimitsMeasurementWorksheet = buildLimitsWorksheetRows;
+export const buildLimitsWorksheetCsvDownload = buildLimitsWorksheetCsv;
+export const buildLimitsMeasurementWorksheetCsv = buildLimitsWorksheetCsv;
+
+// Issue #468: Compare strict and standard Audit commands for the same source path.
+export interface AuditModeComparison {
+  path: string;
+  standardCommand: string;
+  strictCommand: string;
+  flagDifference: string[];
+}
+
+/**
+ * Builds the standard and strict Audit commands for one source path so the
+ * only difference between them is the `--strict` flag (#468).
+ */
+export function compareAuditModes(options: CommandOptions): AuditModeComparison {
+  const base: CommandOptions = { ...options, command: "audit", optionalArgOrder: ["strict"] };
+  const standardCommand = buildCommand({ ...base, strict: false });
+  const strictCommand = buildCommand({ ...base, strict: true });
+  const standardArgs = new Set(standardCommand.split(" "));
+  const flagDifference = strictCommand.split(" ").filter((arg) => !standardArgs.has(arg));
+  return {
+    path: hasPath(options.path) ? options.path : fallbackValues.auditPath,
+    standardCommand,
+    strictCommand,
+    flagDifference,
+  };
+}
+
+// Issue #452: Coverage report handoff note.
+const coverageHandoffInstructions: Record<CommandOptions["format"], string[]> = {
+  html: [
+    "Run the command from the repository root.",
+    "Open the generated HTML report in a browser to review covered and uncovered lines.",
+    "Share screenshots or the report folder if you need a second review.",
+  ],
+  lcov: [
+    "Run the command from the repository root.",
+    "Upload or attach the generated lcov trace to your CI or coverage tool.",
+    "Compare totals against the previous lcov trace before merging.",
+  ],
+  text: [
+    "Run the command from the repository root.",
+    "Read the coverage summary printed in the terminal.",
+    "Paste the summary into the review thread or ticket.",
+  ],
+};
+
+/**
+ * Generates a Markdown handoff note for a Coverage draft with the project
+ * path, chosen report format, exact command and recipient instructions (#452).
+ */
+export function buildCoverageHandoffNote(options: CommandOptions): string {
+  const format = validateFormat(options.format) ? options.format : "html";
+  const coverageOptions: CommandOptions = { ...options, command: "coverage", format };
+  const projectPath = hasPath(options.path) ? options.path : ".";
+  const command = buildCommand(coverageOptions);
+  return [
+    "# Coverage report handoff",
+    "",
+    `- **Project path:** \`${projectPath}\``,
+    `- **Report format:** \`${format}\``,
+    "",
+    "## Command",
+    "",
+    "```bash",
+    command,
+    "```",
+    "",
+    "## Instructions for the recipient",
+    "",
+    ...coverageHandoffInstructions[format].map((step, index) => `${index + 1}. ${step}`),
+    "",
+  ].join("\n");
+}
+
+// Issue #458: Derive the Limits WASM path from a crate name.
+export const LIMITS_WASM_TARGET_DIR = "target/wasm32v1-none/release";
+
+export interface LimitsWasmPathPreview {
+  crateName: string;
+  artifactName: string;
+  path: string;
+  normalized: boolean;
+  error: string | null;
+}
+
+/**
+ * Previews the release WASM artifact path Cargo produces for a crate. Cargo
+ * replaces hyphens with underscores in artifact names, so `batch-payout`
+ * becomes `batch_payout.wasm` (#458).
+ */
+export function deriveLimitsWasmPath(crateName: string): LimitsWasmPathPreview {
+  const trimmed = crateName.trim();
+  const artifactName = trimmed.replace(/-/g, "_");
+  let error: string | null = null;
+  if (!trimmed) error = "Enter a crate name.";
+  else if (!/^[A-Za-z][A-Za-z0-9_-]*$/.test(trimmed)) {
+    error = "Crate names may only contain letters, digits, hyphens and underscores, and must start with a letter.";
+  }
+  return {
+    crateName: trimmed,
+    artifactName,
+    path: error ? "" : `${LIMITS_WASM_TARGET_DIR}/${artifactName}.wasm`,
+    normalized: artifactName !== trimmed,
+    error,
+  };
+}
+
+// Issue #460: Import Limits function names from contract spec JSON.
+export interface ContractSpecImport {
+  functions: string[];
+  errors: string[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const RUST_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function specEntryFunctionName(entry: unknown): { name?: string; isFunction: boolean } {
+  if (!isRecord(entry)) return { isFunction: false };
+  // Stellar CLI JSON: { "type": "function", "name": "..." }
+  if (entry.type === "function") {
+    return { name: typeof entry.name === "string" ? entry.name : undefined, isFunction: true };
+  }
+  // XDR-style JSON: { "function_v0": { "name": "..." } }
+  const wrapped = entry.function_v0 ?? entry.functionV0;
+  if (wrapped !== undefined) {
+    return {
+      name: isRecord(wrapped) && typeof wrapped.name === "string" ? wrapped.name : undefined,
+      isFunction: true,
+    };
+  }
+  return { isFunction: false };
+}
+
+/**
+ * Lists callable function names from a contract spec JSON document and reports
+ * malformed specs instead of throwing (#460). Accepts an array of spec entries
+ * or an object with a `functions` / `spec` array. Constructor and internal
+ * `__`-prefixed entries are skipped because Limits cannot call them directly.
+ */
+export function parseContractSpecFunctions(raw: string): ContractSpecImport {
+  const errors: string[] = [];
+  if (!raw.trim()) return { functions: [], errors: ["Paste a contract spec JSON document."] };
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch (error) {
+    return { functions: [], errors: [`Malformed spec: ${(error as Error).message}`] };
+  }
+  const entries = Array.isArray(data)
+    ? data
+    : isRecord(data) && Array.isArray(data.functions)
+      ? data.functions.map((fn) => (isRecord(fn) && fn.type === undefined ? { type: "function", ...fn } : fn))
+      : isRecord(data) && Array.isArray(data.spec)
+        ? data.spec
+        : null;
+  if (!entries) {
+    return { functions: [], errors: ["Malformed spec: expected an array of spec entries or a \"functions\" array."] };
+  }
+  const functions: string[] = [];
+  entries.forEach((entry, index) => {
+    const { name, isFunction } = specEntryFunctionName(entry);
+    if (!isFunction) return;
+    if (!name) {
+      errors.push(`Entry ${index} is a function without a string "name".`);
+      return;
+    }
+    if (!RUST_IDENTIFIER.test(name)) {
+      errors.push(`Entry ${index} has an invalid function name "${name}".`);
+      return;
+    }
+    if (name.startsWith("__")) return;
+    if (!functions.includes(name)) functions.push(name);
+  });
+  if (functions.length === 0 && errors.length === 0) errors.push("No callable functions found in the spec.");
+  return { functions, errors };
+}
+
+// Issue #469: Audit pull request checklist Markdown export.
+export interface AuditExportContext {
+  scopePath: string;
+  mode: "strict" | "standard";
+  command: string;
+}
+
+const formatMarkdownInlineCode = (value: string): string => {
+  if (!value.includes("`")) return `\`${value}\``;
+  const longestRun = Math.max(...(value.match(/`+/g) ?? [""]).map((run) => run.length));
+  const fence = "`".repeat(longestRun + 1);
+  const pad = value.startsWith("`") || value.endsWith("`") ? " " : "";
+  return `${fence}${pad}${value}${pad}${fence}`;
+};
+
+/** Resolves the normalized scope path, strict/standard mode, and generated Audit command. */
+export function resolveAuditExportContext(
+  options: CommandOptions,
+  repoRoot?: string,
+): AuditExportContext {
+  const scopePath = hasPath(options.path)
+    ? toRepoRelativePath(options.path, repoRoot)
+    : fallbackValues.auditPath;
+  const mode = options.strict ? "strict" : "standard";
+  const command = buildCommand({ ...options, command: "audit", path: scopePath });
+  return { scopePath, mode, command };
+}
+
+/**
+ * Generates a Markdown pull request checklist with checkboxes for scope,
+ * command, findings, and follow-up based on the active Audit configuration (#469).
+ */
+export function buildAuditPrChecklistMarkdown(
+  options: CommandOptions,
+  repoRoot?: string,
+): string {
+  const { scopePath, mode, command } = resolveAuditExportContext(options, repoRoot);
+  const modeDetail =
+    mode === "strict"
+      ? "warnings fail the run with a non-zero exit status"
+      : "warnings are informational and exit with status 0";
+
+  return [
+    "## Audit pull request checklist",
+    "",
+    `- [ ] **Scope:** Confirmed audit source directory ${formatMarkdownInlineCode(scopePath)} (${mode} mode).`,
+    `- [ ] **Command:** Ran ${formatMarkdownInlineCode(command)} locally against the target revision.`,
+    `- [ ] **Findings:** Reviewed reported authentication, arithmetic, and TTL warnings (${modeDetail}).`,
+    "- [ ] **Follow-up:** Recorded owners, fixes, and regression tests for any open findings.",
+    "",
+  ].join("\n");
+}
+
+// Issue #471: Audit findings worksheet (empty table with location, observation, owner, resolution).
+export const AUDIT_FINDINGS_WORKSHEET_COLUMNS = [
+  "location",
+  "observation",
+  "owner",
+  "resolution",
+] as const;
+
+export const DEFAULT_AUDIT_FINDINGS_ROWS = 3;
+
+const normalizeWorksheetRowCount = (rowCount: number): number =>
+  Number.isInteger(rowCount) && rowCount > 0 ? rowCount : DEFAULT_AUDIT_FINDINGS_ROWS;
+
+/**
+ * Builds a downloadable CSV containing an empty Audit findings table with
+ * location, observation, owner, and resolution columns (#471).
+ */
+export function buildAuditFindingsWorksheetCsv(
+  rowCount = DEFAULT_AUDIT_FINDINGS_ROWS,
+): string {
+  const rows = normalizeWorksheetRowCount(rowCount);
+  const emptyRow = AUDIT_FINDINGS_WORKSHEET_COLUMNS.map(() => "").join(",");
+  return [
+    AUDIT_FINDINGS_WORKSHEET_COLUMNS.join(","),
+    ...Array.from({ length: rows }, () => emptyRow),
+    "",
+  ].join("\n");
+}
+
+/**
+ * Builds a downloadable Markdown Audit findings worksheet recording the active
+ * source directory, strict/standard command, and an empty table with
+ * location, observation, owner, and resolution columns (#471).
+ */
+export function buildAuditFindingsWorksheetMarkdown(
+  options: CommandOptions,
+  repoRoot?: string,
+  rowCount = DEFAULT_AUDIT_FINDINGS_ROWS,
+): string {
+  const { scopePath, mode, command } = resolveAuditExportContext(options, repoRoot);
+  const rows = normalizeWorksheetRowCount(rowCount);
+  const modeDetail =
+    mode === "strict"
+      ? "strict (warnings fail with a non-zero exit status)"
+      : "standard (warnings exit with status 0)";
+  const emptyRow = `| ${AUDIT_FINDINGS_WORKSHEET_COLUMNS.map(() => "").join(" | ")} |`;
+
+  return [
+    "# Audit findings worksheet",
+    "",
+    `- **Scope:** ${formatMarkdownInlineCode(scopePath)}`,
+    `- **Mode:** ${modeDetail}`,
+    `- **Command:** ${formatMarkdownInlineCode(command)}`,
+    "",
+    "| Location | Observation | Owner | Resolution |",
+    "| --- | --- | --- | --- |",
+    ...Array.from({ length: rows }, () => emptyRow),
+    "",
+  ].join("\n");
 }
