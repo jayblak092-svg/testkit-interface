@@ -1433,6 +1433,18 @@ export function lookupCoverageTroubleshooting(symptom: string): CoverageTroubles
   );
 }
 
+/** Builds one quoted audit command per distinct source directory, skipping empty lines (#467). */
+export function buildAuditCommandsForRoots(roots: string | readonly string[], strict = false, shell: CommandOptions["shell"] = DEFAULT_SHELL): string[] {
+  const lines = typeof roots === "string" ? roots.split(/\r?\n/) : roots;
+  const seen = new Set<string>();
+  const commands: string[] = [];
+  for (const line of lines) {
+    const dir = line.trim().replace(/(?<=.)\/+$/, "");
+    if (!dir || seen.has(dir)) continue;
+    seen.add(dir);
+    commands.push(["soroban-testkit audit", quoteShellArg(dir.startsWith("-") ? `./${dir}` : dir, shell), ...(strict ? ["--strict"] : [])].join(" "));
+  }
+  return commands;
 // Issue #462: Limits measurement worksheet. Pure helpers; never execute contracts.
 export const LIMITS_WORKSHEET_MEASUREMENT_COLUMNS = ["cpu_instructions", "memory_bytes"] as const;
 export const LIMITS_WORKSHEET_COLUMNS = [
