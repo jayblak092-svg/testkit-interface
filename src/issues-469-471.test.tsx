@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import App from "./App";
 import {
+  AUDIT_FINDINGS_WORKSHEET_COLUMNS,
+  DEFAULT_AUDIT_FINDINGS_ROWS,
+  buildAuditFindingsWorksheetCsv,
+  buildAuditFindingsWorksheetMarkdown,
   buildAuditPrChecklistMarkdown,
   resolveAuditExportContext,
   type CommandOptions,
@@ -155,5 +159,136 @@ describe("issue #469 Audit pull request checklist export", () => {
     expect(await readBlobText(capturedBlobs[1])).toBe(
       buildAuditPrChecklistMarkdown({ ...nestedAuditFixture, strict: false }),
     );
+  }, 15_000);
+});
+
+describe("issue #471 Audit findings worksheet", () => {
+  it("builds an empty CSV table with location, observation, owner, and resolution columns", () => {
+    const csv = buildAuditFindingsWorksheetCsv();
+    const lines = csv.trim().split("\n");
+
+    expect(AUDIT_FINDINGS_WORKSHEET_COLUMNS).toEqual([
+      "location",
+      "observation",
+      "owner",
+      "resolution",
+    ]);
+    expect(lines[0]).toBe("location,observation,owner,resolution");
+    expect(lines.slice(1)).toEqual(Array.from({ length: DEFAULT_AUDIT_FINDINGS_ROWS }, () => ",,,"));
   });
+
+  it("supports custom row counts and falls back safely for invalid row counts", () => {
+    expect(buildAuditFindingsWorksheetCsv(1).trim().split("\n")).toEqual([
+      "location,observation,owner,resolution",
+      ",,,",
+    ]);
+    for (const invalid of [0, -3, 1.5, Number.NaN]) {
+      expect(buildAuditFindingsWorksheetCsv(invalid).trim().split("\n")).toHaveLength(
+        1 + DEFAULT_AUDIT_FINDINGS_ROWS,
+      );
+    }
+  });
+
+  it("generates separate strict and standard Markdown worksheets with an empty findings table for a nested directory", () => {
+    const strictMd = buildAuditFindingsWorksheetMarkdown(nestedAuditFixture);
+    const standardMd = buildAuditFindingsWorksheetMarkdown({
+      ...nestedAuditFixture,
+      strict: false,
+    });
+
+    for (const md of [strictMd, standardMd]) {
+      expect(md).toContain("- **Scope:** `./contracts/escrow/src`");
+      expect(md).toContain("| Location | Observation | Owner | Resolution |");
+      expect(md).toContain("| --- | --- | --- | --- |");
+      expect(md.split("\n").filter((line) => line === "|  |  |  |  |")).toHaveLength(
+        DEFAULT_AUDIT_FINDINGS_ROWS,
+      );
+    }
+
+    expect(strictMd).toContain("strict (warnings fail with a non-zero exit status)");
+    expect(strictMd).toContain("`soroban-testkit audit ./contracts/escrow/src --strict`");
+
+    expect(standardMd).toContain("standard (warnings exit with status 0)");
+    expect(standardMd).toContain("`soroban-testkit audit ./contracts/escrow/src`");
+    expect(standardMd).not.toContain("--strict");
+  });
+
+  it("normalizes nested absolute paths against repoRoot in the Markdown worksheet", () => {
+    const markdown = buildAuditFindingsWorksheetMarkdown(
+      { ...nestedAuditFixture, path: "/workspace/demo/contracts/escrow/src", strict: false },
+      "/workspace/demo",
+      2,
+    );
+
+    expect(markdown).toContain("- **Scope:** `./contracts/escrow/src`");
+    expect(markdown).toContain("`soroban-testkit audit ./contracts/escrow/src`");
+    expect(markdown.split("\n").filter((line) => line === "|  |  |  |  |")).toHaveLength(2);
+  });
+
+  it("previews the empty 4-column table and downloads strict and standard worksheets in the Audit UI", async () => {
+    const capturedBlobs: Blob[] = [];
+    const capturedDownloads: string[] = [];
+    Object.defineProperty(URL, "createObjectURL", {
+      value: vi.fn((blob: Blob) => {
+        capturedBlobs.push(blob);
+        return "blob:audit-worksheet";
+      }),
+      configurable: true,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", { value: vi.fn(), configurable: true });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      capturedDownloads.push(this.download);
+    });
+
+    render(<App />);
+
+    // Not rendered on default coverage tab
+    expect(screen.queryByTestId("audit-findings-worksheet-preview")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "audit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /project or contract path/i }), {
+      target: { value: "./contracts/escrow/src" },
+    });
+
+    const preview = screen.getByTestId("audit-findings-worksheet-preview");
+    const headers = within(preview)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent);
+    expect(headers).toEqual(["Location", "Observation", "Owner", "Resolution"]);
+
+    const cells = within(preview).getAllByRole("cell");
+    expect(cells).toHaveLength(DEFAULT_AUDIT_FINDINGS_ROWS * 4);
+    expect(cells.every((cell) => cell.textContent === "")).toBe(true);
+    expect(preview).toHaveTextContent("soroban-testkit audit ./contracts/escrow/src --strict");
+
+    fireEvent.click(screen.getByRole("button", { name: "Download Audit findings worksheet CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Download Audit findings worksheet Markdown" }));
+
+    expect(capturedDownloads).toEqual([
+      "soroban-testkit-audit-findings-strict.csv",
+      "soroban-testkit-audit-findings-strict.md",
+    ]);
+    expect(await readBlobText(capturedBlobs[0])).toBe(buildAuditFindingsWorksheetCsv());
+    expect(await readBlobText(capturedBlobs[1])).toBe(
+      buildAuditFindingsWorksheetMarkdown(nestedAuditFixture),
+    );
+
+    // Toggle to standard mode and verify separate standard downloads
+    fireEvent.click(screen.getByRole("checkbox", { name: "Fail on warnings (Audit strict mode)" }));
+    expect(preview).toHaveTextContent("(standard mode)");
+    expect(preview).toHaveTextContent("soroban-testkit audit ./contracts/escrow/src");
+    expect(preview.textContent).not.toContain("--strict");
+
+    fireEvent.click(screen.getByRole("button", { name: "Download Audit findings worksheet CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Download Audit findings worksheet Markdown" }));
+
+    expect(capturedDownloads.slice(2)).toEqual([
+      "soroban-testkit-audit-findings-standard.csv",
+      "soroban-testkit-audit-findings-standard.md",
+    ]);
+    expect(await readBlobText(capturedBlobs[2])).toBe(buildAuditFindingsWorksheetCsv());
+    expect(await readBlobText(capturedBlobs[3])).toBe(
+      buildAuditFindingsWorksheetMarkdown({ ...nestedAuditFixture, strict: false }),
+    );
+  }, 15_000);
 });

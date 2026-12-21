@@ -2012,3 +2012,64 @@ export function buildAuditPrChecklistMarkdown(
     "",
   ].join("\n");
 }
+
+// Issue #471: Audit findings worksheet (empty table with location, observation, owner, resolution).
+export const AUDIT_FINDINGS_WORKSHEET_COLUMNS = [
+  "location",
+  "observation",
+  "owner",
+  "resolution",
+] as const;
+
+export const DEFAULT_AUDIT_FINDINGS_ROWS = 3;
+
+const normalizeWorksheetRowCount = (rowCount: number): number =>
+  Number.isInteger(rowCount) && rowCount > 0 ? rowCount : DEFAULT_AUDIT_FINDINGS_ROWS;
+
+/**
+ * Builds a downloadable CSV containing an empty Audit findings table with
+ * location, observation, owner, and resolution columns (#471).
+ */
+export function buildAuditFindingsWorksheetCsv(
+  rowCount = DEFAULT_AUDIT_FINDINGS_ROWS,
+): string {
+  const rows = normalizeWorksheetRowCount(rowCount);
+  const emptyRow = AUDIT_FINDINGS_WORKSHEET_COLUMNS.map(() => "").join(",");
+  return [
+    AUDIT_FINDINGS_WORKSHEET_COLUMNS.join(","),
+    ...Array.from({ length: rows }, () => emptyRow),
+    "",
+  ].join("\n");
+}
+
+/**
+ * Builds a downloadable Markdown Audit findings worksheet recording the active
+ * source directory, strict/standard command, and an empty table with
+ * location, observation, owner, and resolution columns (#471).
+ */
+export function buildAuditFindingsWorksheetMarkdown(
+  options: CommandOptions,
+  repoRoot?: string,
+  rowCount = DEFAULT_AUDIT_FINDINGS_ROWS,
+): string {
+  const { scopePath, mode, command } = resolveAuditExportContext(options, repoRoot);
+  const rows = normalizeWorksheetRowCount(rowCount);
+  const modeDetail =
+    mode === "strict"
+      ? "strict (warnings fail with a non-zero exit status)"
+      : "standard (warnings exit with status 0)";
+  const emptyRow = `| ${AUDIT_FINDINGS_WORKSHEET_COLUMNS.map(() => "").join(" | ")} |`;
+
+  return [
+    "# Audit findings worksheet",
+    "",
+    `- **Scope:** ${formatMarkdownInlineCode(scopePath)}`,
+    `- **Mode:** ${modeDetail}`,
+    `- **Command:** ${formatMarkdownInlineCode(command)}`,
+    "",
+    "| Location | Observation | Owner | Resolution |",
+    "| --- | --- | --- | --- |",
+    ...Array.from({ length: rows }, () => emptyRow),
+    "",
+  ].join("\n");
+}

@@ -50,6 +50,10 @@ import {
   deriveLimitsWasmPath,
   parseContractSpecFunctions,
   buildAuditPrChecklistMarkdown,
+  buildAuditFindingsWorksheetCsv,
+  buildAuditFindingsWorksheetMarkdown,
+  resolveAuditExportContext,
+  DEFAULT_AUDIT_FINDINGS_ROWS,
 } from "./testkit";
 import { copyToClipboard } from "./clipboard";
 import { CORE_REPO_URL, INSTALL_GUIDE_URL, INTERFACE_REPO_URL } from "./links";
@@ -1608,7 +1612,11 @@ export default function App() {
     [limitsFailureExplanations, limitsFailureStageId]
   );
 
-  // Issue #469: Audit pull request checklist Markdown export
+  // Issues #469 & #471: Audit pull request checklist & findings worksheet exports
+  const auditExportContext = useMemo(
+    () => resolveAuditExportContext(options, repoRoot),
+    [options, repoRoot]
+  );
   const auditPrChecklistMarkdown = useMemo(
     () => buildAuditPrChecklistMarkdown(options, repoRoot),
     [options, repoRoot]
@@ -1972,6 +1980,24 @@ export default function App() {
       "soroban-testkit-audit-pr-checklist.md",
     );
     announce("Audit pull request checklist downloaded as Markdown", SHORT_FEEDBACK_MS);
+  };
+
+  const downloadAuditFindingsCsv = () => {
+    downloadTextFile(
+      buildAuditFindingsWorksheetCsv(),
+      "text/csv;charset=utf-8",
+      `soroban-testkit-audit-findings-${auditExportContext.mode}.csv`,
+    );
+    announce("Audit findings worksheet CSV downloaded", SHORT_FEEDBACK_MS);
+  };
+
+  const downloadAuditFindingsMarkdown = () => {
+    downloadTextFile(
+      buildAuditFindingsWorksheetMarkdown(options, repoRoot),
+      "text/markdown;charset=utf-8",
+      `soroban-testkit-audit-findings-${auditExportContext.mode}.md`,
+    );
+    announce("Audit findings worksheet Markdown downloaded", SHORT_FEEDBACK_MS);
   };
 
   const downloadLimitsWorksheetCsv = () => {
@@ -3670,7 +3696,6 @@ export default function App() {
                 <button type="button" className="button secondary" disabled={!newPresetName.trim()} onClick={saveCurrentAsPreset}>
                   Save preset
                 </button>
-              </div>
               <div className="preset-panel-actions">
                 <button type="button" className="button secondary" ref={importTriggerRef} onClick={openImportDialog}>Import bundle</button>
                 <button type="button" className="button secondary" onClick={exportSelectedPresets}>Export selected</button>
@@ -4418,6 +4443,58 @@ export default function App() {
                       onClick={downloadAuditPrChecklist}
                     >
                       Download PR checklist (.md)
+                    </button>
+                  </div>
+                </section>
+                <section className="limits-tool-card" aria-labelledby="audit-findings-worksheet-heading">
+                  <h3 id="audit-findings-worksheet-heading">Audit findings worksheet</h3>
+                  <p>
+                    Download an empty findings table with location, observation, owner, and resolution columns for
+                    offline triage.
+                  </p>
+                  <div className="limits-worksheet-preview" data-testid="audit-findings-worksheet-preview">
+                    <table>
+                      <caption>Audit findings worksheet preview</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Location</th>
+                          <th scope="col">Observation</th>
+                          <th scope="col">Owner</th>
+                          <th scope="col">Resolution</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {Array.from({ length: DEFAULT_AUDIT_FINDINGS_ROWS }, (_, rowIndex) => (
+                          <tr key={rowIndex}>
+                            <td />
+                            <td />
+                            <td />
+                            <td />
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="field-help">
+                      Scope: <code>{auditExportContext.scopePath}</code> ({auditExportContext.mode} mode) —{" "}
+                      <code>{auditExportContext.command}</code>
+                    </p>
+                  </div>
+                  <div className="copy-options">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      aria-label="Download Audit findings worksheet CSV"
+                      onClick={downloadAuditFindingsCsv}
+                    >
+                      Download findings worksheet (.csv)
+                    </button>
+                    <button
+                      type="button"
+                      className="button secondary"
+                      aria-label="Download Audit findings worksheet Markdown"
+                      onClick={downloadAuditFindingsMarkdown}
+                    >
+                      Download findings worksheet (.md)
                     </button>
                   </div>
                 </section>
