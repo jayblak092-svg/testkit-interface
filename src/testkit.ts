@@ -1433,6 +1433,14 @@ export function lookupCoverageTroubleshooting(symptom: string): CoverageTroubles
   );
 }
 
+/** Joins a workspace, package and src directory without duplicate separators (#472). */
+export function buildAuditPath(workspace: string, pkg: string, srcDir = "src"): string {
+  const clean = (s: string) => s.trim().replace(/\\/g, "/");
+  const head = clean(workspace);
+  const rest = [pkg, srcDir].map(clean).flatMap((s) => s.split("/")).filter((s) => s && s !== ".");
+  const prefix = head.startsWith("/") ? "/" : head.startsWith("./") || !head || head === "." ? "./" : "";
+  const headParts = head.split("/").filter((s) => s && s !== ".");
+  return prefix + [...headParts, ...rest].join("/");
 // Issue #464: local build and artifact verification checklist for Limits. Pure; never executes.
 export interface LimitsBuildStep {
   id: "enter-target" | "build" | "verify-artifact" | "run-limits";
