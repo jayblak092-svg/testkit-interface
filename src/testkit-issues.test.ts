@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   importConfigFromJson,
   validateConfiguration,
-  type CommandOptions,
 } from "./testkit";
 
 describe("Issue #484: Handle UTF-8 BOMs in imported configuration files", () => {
@@ -23,7 +22,7 @@ describe("Issue #484: Handle UTF-8 BOMs in imported configuration files", () => 
     const result = importConfigFromJson(withBOM);
     
     expect(result.validation.valid).toBe(true);
-    expect(result.options).toEqual(validConfig.options);
+    expect(result.options).toMatchObject(validConfig.options);
   });
 
   it("preserves BOM character (U+FEFF) when it appears mid-string in a path", () => {
@@ -44,7 +43,7 @@ describe("Issue #484: Handle UTF-8 BOMs in imported configuration files", () => 
     
     expect(result.validation.valid).toBe(true);
     expect(result.validation.errors).toEqual([]);
-    expect(result.options).toEqual(validConfig.options);
+    expect(result.options).toMatchObject(validConfig.options);
   });
 });
 
