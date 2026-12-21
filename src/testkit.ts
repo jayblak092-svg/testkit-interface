@@ -1971,3 +1971,117 @@ export function parseContractSpecFunctions(raw: string): ContractSpecImport {
   if (functions.length === 0 && errors.length === 0) errors.push("No callable functions found in the spec.");
   return { functions, errors };
 }
+
+// Issue #469: Audit pull request checklist Markdown export.
+export interface AuditExportContext {
+  scopePath: string;
+  mode: "strict" | "standard";
+  command: string;
+}
+
+const formatMarkdownInlineCode = (value: string): string => {
+  if (!value.includes("`")) return `\`${value}\``;
+  const longestRun = Math.max(...(value.match(/`+/g) ?? [""]).map((run) => run.length));
+  const fence = "`".repeat(longestRun + 1);
+  const pad = value.startsWith("`") || value.endsWith("`") ? " " : "";
+  return `${fence}${pad}${value}${pad}${fence}`;
+};
+
+/** Resolves the normalized scope path, strict/standard mode, and generated Audit command. */
+export function resolveAuditExportContext(
+  options: CommandOptions,
+  repoRoot?: string,
+): AuditExportContext {
+  const scopePath = hasPath(options.path)
+    ? toRepoRelativePath(options.path, repoRoot)
+    : fallbackValues.auditPath;
+  const mode = options.strict ? "strict" : "standard";
+  const command = buildCommand({ ...options, command: "audit", path: scopePath });
+  return { scopePath, mode, command };
+}
+
+/**
+ * Generates a Markdown pull request checklist with checkboxes for scope,
+ * command, findings, and follow-up based on the active Audit configuration (#469).
+ */
+export function buildAuditPrChecklistMarkdown(
+  options: CommandOptions,
+  repoRoot?: string,
+): string {
+  const { scopePath, mode, command } = resolveAuditExportContext(options, repoRoot);
+  const modeDetail =
+    mode === "strict"
+      ? "warnings fail the run with a non-zero exit status"
+      : "warnings are informational and exit with status 0";
+
+  return [
+    "## Audit pull request checklist",
+    "",
+    `- [ ] **Scope:** Confirmed audit source directory ${formatMarkdownInlineCode(scopePath)} (${mode} mode).`,
+    `- [ ] **Command:** Ran ${formatMarkdownInlineCode(command)} locally against the target revision.`,
+    `- [ ] **Findings:** Reviewed reported authentication, arithmetic, and TTL warnings (${modeDetail}).`,
+    "- [ ] **Follow-up:** Recorded owners, fixes, and regression tests for any open findings.",
+    "",
+  ].join("\n");
+}
+
+// Issue #471: Audit findings worksheet (empty table with location, observation, owner, resolution).
+export const AUDIT_FINDINGS_WORKSHEET_COLUMNS = [
+  "location",
+  "observation",
+  "owner",
+  "resolution",
+] as const;
+
+export const DEFAULT_AUDIT_FINDINGS_ROWS = 3;
+
+const normalizeWorksheetRowCount = (rowCount: number): number =>
+  Number.isInteger(rowCount) && rowCount > 0 ? rowCount : DEFAULT_AUDIT_FINDINGS_ROWS;
+
+/**
+ * Builds a downloadable CSV containing an empty Audit findings table with
+ * location, observation, owner, and resolution columns (#471).
+ */
+export function buildAuditFindingsWorksheetCsv(
+  rowCount = DEFAULT_AUDIT_FINDINGS_ROWS,
+): string {
+  const rows = normalizeWorksheetRowCount(rowCount);
+  const emptyRow = AUDIT_FINDINGS_WORKSHEET_COLUMNS.map(() => "").join(",");
+  return [
+    AUDIT_FINDINGS_WORKSHEET_COLUMNS.join(","),
+    ...Array.from({ length: rows }, () => emptyRow),
+    "",
+  ].join("\n");
+}
+
+/**
+ * Builds a downloadable Markdown Audit findings worksheet recording the active
+ * source directory, strict/standard command, and an empty table with
+ * location, observation, owner, and resolution columns (#471).
+ */
+export function buildAuditFindingsWorksheetMarkdown(
+  options: CommandOptions,
+  repoRoot?: string,
+  rowCount = DEFAULT_AUDIT_FINDINGS_ROWS,
+): string {
+  const { scopePath, mode, command } = resolveAuditExportContext(options, repoRoot);
+  const rows = normalizeWorksheetRowCount(rowCount);
+  const modeDetail =
+    mode === "strict"
+      ? "strict (warnings fail with a non-zero exit status)"
+      : "standard (warnings exit with status 0)";
+  const emptyRow = `| ${AUDIT_FINDINGS_WORKSHEET_COLUMNS.map(() => "").join(" | ")} |`;
+
+  return [
+    "# Audit findings worksheet",
+    "",
+    `- **Scope:** ${formatMarkdownInlineCode(scopePath)}`,
+    `- **Mode:** ${modeDetail}`,
+    `- **Command:** ${formatMarkdownInlineCode(command)}`,
+    "",
+    "| Location | Observation | Owner | Resolution |",
+    "| --- | --- | --- | --- |",
+    ...Array.from({ length: rows }, () => emptyRow),
+    "",
+  ].join("\n");
+}
