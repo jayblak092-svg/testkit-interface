@@ -1433,6 +1433,17 @@ export function lookupCoverageTroubleshooting(symptom: string): CoverageTroubles
   );
 }
 
+// Issue #457: one Limits command per unique function name. Pure; never executes.
+export function parseFunctionNames(input: string | readonly string[]): string[] {
+  const raw = typeof input === "string" ? input.split(/[\s,]+/) : input;
+  return [...new Set(raw.map((name) => name.trim()).filter(Boolean))];
+}
+
+export function buildLimitsCommandsForFunctions(
+  options: CommandOptions,
+  functions: string | readonly string[],
+): string[] {
+  return parseFunctionNames(functions).map((fn) => buildCommand({ ...options, command: "limits", fn }));
 /** Joins a workspace, package and src directory without duplicate separators (#472). */
 export function buildAuditPath(workspace: string, pkg: string, srcDir = "src"): string {
   const clean = (s: string) => s.trim().replace(/\\/g, "/");
