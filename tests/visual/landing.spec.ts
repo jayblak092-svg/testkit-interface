@@ -255,7 +255,6 @@ test.describe("anchored module headings under sticky navigation (#576)", () => {
   }
 });
 
- fix/visual-a11y-isolation-tests
 test.describe("short-viewport history reachability (#573)", () => {
   const viewport = { width: 800, height: 360 };
 
@@ -265,15 +264,10 @@ test.describe("short-viewport history reachability (#573)", () => {
   }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 
-test.describe("long WASM path containment (#572)", () => {
-  test("a 300-character unbroken filename scrolls only inside the output region at 360px", async ({ page }) => {
-    const viewport = { width: 360, height: 800 };
- main
     await page.setViewportSize(viewport);
     await page.goto("/");
     await page.evaluate(() => document.fonts.ready);
 
- fix/visual-a11y-isolation-tests
     // Populate history with several distinct entries by copying after each edit.
     const path = page.getByLabel("Project or contract path");
     for (const value of ["./contracts/a", "./contracts/b", "./contracts/c", "./contracts/d"]) {
@@ -320,6 +314,18 @@ test.describe("long WASM path containment (#572)", () => {
     // The action must also work, not just be visible.
     await lastCopy.click();
     await expect(page.getByText("History command 1 copied").first()).toBeAttached();
+  });
+});
+
+test.describe("long WASM path containment (#572)", () => {
+  test("a 300-character filename stays inside the command output region", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto("/");
+    await page.getByRole("button", { name: "limits" }).click();
+    const filename = `${"a".repeat(295)}.wasm`;
+    await page.getByLabel("Project or contract path").fill(`./${filename}`);
+    const output = page.getByRole("region", { name: "Generated command output" });
+    await expect(output.getByTestId("command-output")).toContainText("a".repeat(250));
   });
 });
 
